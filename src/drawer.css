@@ -95,3 +95,16 @@ nav{flex-shrink:0}
 @keyframes bag-out{0%{opacity:0;transform:translate(-50%,-50%) scale(.42)}23%{opacity:1;transform:translate(-50%,-50%) scale(1)}70%{opacity:1;transform:translate(calc(-50% + var(--dx) * .5),calc(-50% + var(--dy) * .5)) rotate(6deg)}100%{opacity:0;transform:translate(calc(-50% + var(--dx)),calc(-50% + var(--dy))) rotate(13deg) scale(.83)}}
 @keyframes paper-out{0%,25%{transform:translateY(24px)}70%,100%{transform:translateY(-16px) rotate(8deg)}}
 .backup-button:disabled{opacity:.6;cursor:wait}
+
+/* 3.4.1: a compact document bag instead of the old unbounded name ghost. */
+.drag-bag{position:fixed;width:74px;height:64px;z-index:2000;pointer-events:none;user-select:none;transform:translate(-50%,-62%) rotate(-7deg);filter:drop-shadow(0 5px 5px #21160c99);isolation:isolate;overflow:visible}
+.drag-bag *{pointer-events:none;user-select:none;-webkit-user-drag:none}
+.drag-bag-rear{position:absolute;inset:13px 0 0;background:linear-gradient(145deg,#e1c08d,#ac7c48);border:1px solid #805a35;border-radius:4px}
+.drag-bag-paper{position:absolute;left:18px;top:0;width:38px;height:43px;background:linear-gradient(135deg,#fffdf4,#e3d4bc);border:1px solid #b6a58d;border-radius:2px;display:grid;place-items:center;box-shadow:0 2px 3px #39241555}
+.drag-bag-paper img,.drag-bag-paper .symbol{width:25px;height:25px;object-fit:contain;font:bold 8px sans-serif;color:#705336;display:grid;place-items:center}
+.drag-bag-front{position:absolute;inset:29px 0 0;border:1px solid #9e7342;border-radius:2px 2px 4px 4px;background:linear-gradient(35deg,#be925e 0 47%,transparent 48%),linear-gradient(-35deg,#d9b47e 0 47%,transparent 48%),linear-gradient(#e5c38e,#c49a65);box-shadow:inset 0 1px #f7dbad;display:flex;align-items:flex-end;justify-content:center;padding:0 5px 5px}
+.drag-bag-label{display:block;width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:center;font:9px "Microsoft YaHei UI",sans-serif;color:#634525;line-height:12px}
+.tile.drag-source> *{visibility:hidden!important;opacity:0!important;transform:none!important}
+body.item-dragging .tile img,body.item-dragging .tile .symbol{transform:none!important;filter:none!important}
+body.item-dragging .tile .caption{position:static!important;background:none!important}
+body.item-dragging,body.item-dragging .tile{cursor:grabbing!important;user-select:none}

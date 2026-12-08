@@ -70,21 +70,71 @@ async function setOpen(did,force=false){
  }catch(e){if(seq===openSequence){opened=null;for(const n of ds.children)n.classList.remove('open');layout();fail(e);}}
  finally{if(seq===openSequence)openingPending=false;}
 }
-function schedule(did){clearTimeout(timer);clearTimeout(closeTimer);if(mode||context||resizing||!state.prefs.hover||drag||moving||openingPending||performance.now()<dockUntil||opened===did)return;timer=setTimeout(()=>setOpen(did),state.prefs.openDelay);}
-function closeSoon(){clearTimeout(timer);clearTimeout(closeTimer);if(mode||context||resizing||!state.prefs.hover||drag||moving)return;closeTimer=setTimeout(()=>{if(context||resizing||drag||moving||mode)return;if(openingPending||Date.now()<hold){closeSoon();return;}if(!ds.querySelector('.drawer.open:hover'))setOpen(null)},Math.max(80,state.prefs.closeDelay));}
+function schedule(did){clearTimeout(timer);clearTimeout(closeTimer);if(mode||context||resizing||!state.prefs.hover||drag||removing.size||moving||openingPending||performance.now()<dockUntil||opened===did)return;timer=setTimeout(()=>setOpen(did),state.prefs.openDelay);}
+function closeSoon(){clearTimeout(timer);clearTimeout(closeTimer);if(mode||context||resizing||!state.prefs.hover||drag||removing.size||moving)return;closeTimer=setTimeout(()=>{if(context||resizing||drag||removing.size||moving||mode)return;if(openingPending||Date.now()<hold){closeSoon();return;}if(!ds.querySelector('.drawer.open:hover'))setOpen(null)},Math.max(80,state.prefs.closeDelay));}
 function iconFor(p,n){if(!desktop)return;let cached=iconCache.get(p);if(!cached){cached=invoke('drawer_icon',{itemPath:p}).catch(()=>null);iconCache.set(p,cached);}cached.then(src=>{if(src&&n.isConnected){const img=el('img');img.src=src;img.alt='';n.replaceWith(img);}});}
-function tile(p,d){const n=el('button','tile');n.type='button';n.title=p;const ext=title(p).split('.').pop().slice(0,5).toUpperCase();const sym=el('span','symbol',ext==='LNK'?'APP':ext||'FILE');n.append(sym,el('span','caption',base(p)));iconFor(p,sym);n.addEventListener('pointerdown',e=>{if(e.button!==0)return;drag={did:d.id,p,x:e.clientX,y:e.clientY,active:false,node:n};n.setPointerCapture(e.pointerId);});n.addEventListener('pointermove',e=>{if(!drag||drag.node!==n)return;if(!drag.active&&Math.hypot(e.clientX-drag.x,e.clientY-drag.y)>7){drag.active=true;drag.ghost=el('div','ghost',base(p));document.body.append(drag.ghost);n.style.opacity='.4';}if(drag.active){drag.ghost.style.left=e.clientX+'px';drag.ghost.style.top=e.clientY+'px';$('#shred').classList.toggle('target',inside($('#shred'),e.clientX,e.clientY));}});n.addEventListener('pointerup',async e=>{if(!drag||drag.node!==n)return;const g=drag;drag=null;g.ghost?.remove();n.style.opacity='';$('#shred').classList.remove('target');if(g.active){const tr=n.closest('.drawer');if(!insideDrawer(tr,e.clientX,e.clientY)||inside($('#shred'),e.clientX,e.clientY)){await remove(d.id,p,inside($('#shred'),e.clientX,e.clientY)||state.prefs.shredOnRemove);} }else if(desktop)invoke('drawer_launch',{itemPath:p}).catch(fail);closeSoon();});n.addEventListener('lostpointercapture',()=>{if(drag?.node===n){drag.ghost?.remove();drag=null;n.style.opacity='';$('#shred').classList.remove('target');closeSoon();}});n.dataset.itemPath=p;return n;}
+// Dragging is a single transaction. The pointer hit cell never scales or moves.
+const removing=new Set();
+const itemKey=(did,p)=>JSON.stringify([did,p]);
+function makeDragBag(g){
+ const ghost=el('div','drag-bag');ghost.setAttribute('aria-hidden','true');
+ const rear=el('div','drag-bag-rear'),paper=el('div','drag-bag-paper'),front=el('div','drag-bag-front');
+ const art=g.node.querySelector('img,.symbol');if(art){const copy=art.cloneNode(true);copy.removeAttribute('title');paper.append(copy);}
+ front.append(el('span','drag-bag-label',base(g.p)));ghost.append(rear,paper,front);document.body.append(ghost);return ghost;
+}
+function updateDrag(g,x,y){
+ if(drag!==g)return;g.lastX=x;g.lastY=y;
+ if(!g.active&&Math.hypot(x-g.x,y-g.y)>7){g.active=true;g.ghost=makeDragBag(g);g.node.classList.add('drag-source');document.body.classList.add('item-dragging');}
+ if(g.active){g.ghost.style.left=x+'px';g.ghost.style.top=y+'px';$('#shred').classList.toggle('target',inside($('#shred'),x,y));}
+}
+function finishDrag(g,x,y,opts={}){
+ if(drag!==g)return;const active=g.active,source=g.node.closest('.drawer'),toShred=!!opts.shred||inside($('#shred'),x,y);
+ const removeIt=!opts.cancel&&active&&(!insideDrawer(source,x,y)||toShred);
+ drag=null;clearTimeout(g.poll);g.ghost?.remove();document.body.classList.remove('item-dragging');$('#shred').classList.remove('target');
+ try{if(g.node.hasPointerCapture(g.pointerId))g.node.releasePointerCapture(g.pointerId)}catch{}
+ if(removeIt){ // Keep the original image hidden until the model update succeeds.
+  const rect=g.node.getBoundingClientRect();remove(g.did,g.p,toShred||state.prefs.shredOnRemove,rect,g.node).finally(closeSoon);
+ }else{g.node.classList.remove('drag-source');if(!opts.cancel&&!active&&inside(g.node,x,y)&&desktop)invoke('drawer_launch',{itemPath:g.p}).catch(fail);closeSoon();}
+}
+// Native polling is a release fallback when Windows/WebView loses pointer events
+// outside the transparent window. Never treat a cancelled capture as deletion.
+function pollDrag(g){
+ if(!desktop||drag!==g)return;
+ g.poll=setTimeout(async()=>{if(drag!==g)return;try{
+  const p=await invoke('drawer_pointer_state');if(drag!==g)return;
+  if(p&&Number.isFinite(p.x)&&Number.isFinite(p.y)&&typeof p.down==='boolean'){
+   updateDrag(g,p.x,p.y);if(!p.down){finishDrag(g,p.x,p.y);return;}
+  }
+ }catch{if(drag===g&&g.captureLost){finishDrag(g,g.lastX,g.lastY,{cancel:true});return;}}if(drag===g)pollDrag(g);},65);
+}
+function tile(p,d){
+ const n=el('button','tile');n.type='button';n.setAttribute('aria-label',base(p));n.draggable=false;
+ const ext=title(p).split('.').pop().slice(0,5).toUpperCase();const sym=el('span','symbol',ext==='LNK'?'APP':ext||'FILE');n.append(sym,el('span','caption',base(p)));iconFor(p,sym);
+ n.addEventListener('dragstart',e=>e.preventDefault());
+ n.addEventListener('pointerdown',e=>{if(e.button!==0||drag||removing.has(itemKey(d.id,p)))return;clearTimeout(timer);clearTimeout(closeTimer);const g={did:d.id,p,x:e.clientX,y:e.clientY,lastX:e.clientX,lastY:e.clientY,active:false,node:n,pointerId:e.pointerId,poll:0};drag=g;try{n.setPointerCapture(e.pointerId)}catch{}pollDrag(g);});
+ n.addEventListener('pointermove',e=>{const g=drag;if(!g||g.node!==n||g.pointerId!==e.pointerId)return;if(!(e.buttons&1)){finishDrag(g,e.clientX,e.clientY,{cancel:!g.active});return;}updateDrag(g,e.clientX,e.clientY);});
+ n.addEventListener('pointerup',e=>{const g=drag;if(!g||g.node!==n||g.pointerId!==e.pointerId)return;finishDrag(g,e.clientX,e.clientY);});
+ n.addEventListener('pointercancel',()=>{const g=drag;if(g?.node===n)finishDrag(g,g.lastX,g.lastY,{cancel:true});});
+ n.addEventListener('lostpointercapture',()=>{const g=drag;if(g?.node!==n)return;if(!desktop||!g.active)finishDrag(g,g.lastX,g.lastY,{cancel:true});else g.captureLost=true;});
+ n.dataset.itemPath=p;return n;
+}
+window.addEventListener('blur',()=>{const g=drag;if(g&&(!desktop||!g.active))finishDrag(g,g.lastX,g.lastY,{cancel:true});});
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&drag){e.preventDefault();e.stopImmediatePropagation();const g=drag;finishDrag(g,g.lastX,g.lastY,{cancel:true});}},true);
 function inside(n,x,y){if(!n)return false;const r=n.getBoundingClientRect();return x>=r.left&&x<=r.right&&y>=r.top&&y<=r.bottom;}
 function insideDrawer(n,x,y){return inside(n,x,y)|| (n?.classList.contains('open')&&(inside(n.querySelector('.tray'),x,y)||inside(n.querySelector('.face'),x,y)));}
-async function remove(did,p,shred=false){
- try{hold=Date.now()+1500;clearTimeout(closeTimer);await serial.catch(()=>{});
+async function remove(did,p,shred=false,sourceRect=null,sourceNode=null){
+ const key=itemKey(did,p);if(removing.has(key))return;removing.add(key);
+ hold=Date.now()+2000;clearTimeout(closeTimer);clearTimeout(timer);
+ try{await serial.catch(()=>{});if(!getDrawer(did)?.items.includes(p))return;
   if(!mode&&opened!==did)await setOpen(did,true);
-  const source=ds.querySelector(`[data-id="${CSS.escape(did)}"]`),tileNode=[...(source?.querySelectorAll('.tile[data-item-path]')||[])].find(n=>n.dataset.itemPath===p),rect=tileNode?.getBoundingClientRect();
-  if(desktop)state=normalize(await invoke('drawer_remove',{drawerId:did,itemPath:p,shred}));else await change(s=>{let d=s.drawers.find(d=>d.id===did);d.items=d.items.filter(x=>x!==p);s.removed.push({id:id(),path:p,drawerId:did,drawerName:d.name})});
-  render();const n=ds.querySelector(`[data-id="${CSS.escape(did)}"]`);if(n?.classList.contains('open'))fileBag(n,p,'out',rect);hold=Date.now()+800;closeSoon();
- }catch(e){fail(e);closeSoon()}
+  const source=ds.querySelector(`[data-id="${CSS.escape(did)}"]`),tileNode=[...(source?.querySelectorAll('.tile[data-item-path]')||[])].find(n=>n.dataset.itemPath===p),rect=sourceRect||tileNode?.getBoundingClientRect();
+  tileNode?.classList.add('drag-source');
+  if(desktop){writing=true;try{state=normalize(await invoke('drawer_remove',{drawerId:did,itemPath:p,shred}));}finally{writing=false;}}
+  else await change(s=>{let d=s.drawers.find(d=>d.id===did);d.items=d.items.filter(x=>x!==p);s.removed.push({id:id(),path:p,drawerId:did,drawerName:d.name})});
+  render();const n=ds.querySelector(`[data-id="${CSS.escape(did)}"]`);if(n?.classList.contains('open'))fileBag(n,p,'out',rect);hold=Date.now()+850;
+ }catch(e){fail(e);}finally{sourceNode?.classList.remove('drag-source');for(const n of ds.querySelectorAll('.tile.drag-source'))if(n.dataset.itemPath===p&&n.closest('.drawer')?.dataset.id===did)n.classList.remove('drag-source');removing.delete(key);closeSoon();}
 }
-function render(){hideMenu(false);const p=state.prefs;cab.className=p.frameStyle;cab.dataset.edge=p.snap?p.edge:'free';cab.style.setProperty('--frame',`url(${woods[p.frame]||walnut})`);ds.replaceChildren();if(!getDrawer(opened))opened=null;for(const d of state.drawers){const n=el('section','drawer '+((d.style||p.drawerStyle)==='minimal'?'simple':(d.style||p.drawerStyle)));n.dataset.id=d.id;n.style.setProperty('--drawer',`url(${woods[d.wood||p.wood]||walnut})`);if(opened===d.id)n.classList.add('open');const well=el('div','well'),tray=el('div','tray'),tiles=el('div','tiles'),face=el('div','face'),label=el('div','label'),handle=el('div','handle');label.append(el('span','',d.name));face.append(label,handle);face.tabIndex=0;face.title=mode?'点击铭牌改名':'悬停打开 · 右键管理';if(mode==='edit')face.classList.add('edit-face');for(const item of d.items)tiles.append(tile(item,d));let add=btn('',()=>{mode='settings';tab='drawers';setOpen(null,true);render();const box=el('div','foot'),input=el('input');input.placeholder='文件或文件夹完整路径';box.append(input,btn('添加',()=>{const p=input.value.trim();if(p){mode='';insert(d.id,[p])}}));panel.prepend(box);input.focus();layout()},'tile add');add.append(el('span','symbol','＋'),el('span','caption','添加'));tiles.append(add);tray.append(tiles);const openName=el('div','open-name',d.name);n.append(well,tray,face,openName);ds.append(n);face.onclick=()=>{if(mode==='edit'){tab='drawers';renderPanel();panel.querySelector(`[data-edit-id="${CSS.escape(d.id)}"]`)?.focus();}else if(!mode)setOpen(opened===d.id&&!p.hover?null:d.id)};face.ondblclick=()=>{mode='edit';tab='drawers';setOpen(null,true);render();panel.querySelector(`[data-edit-id="${CSS.escape(d.id)}"]`)?.focus();};n.onmouseenter=()=>schedule(d.id);n.onmouseleave=()=>closeSoon();}renderPanel();layout().catch(()=>{});}
+function render(){if(drag){const g=drag;finishDrag(g,g.lastX,g.lastY,{cancel:true});}hideMenu(false);const p=state.prefs;cab.className=p.frameStyle;cab.dataset.edge=p.snap?p.edge:'free';cab.style.setProperty('--frame',`url(${woods[p.frame]||walnut})`);ds.replaceChildren();if(!getDrawer(opened))opened=null;for(const d of state.drawers){const n=el('section','drawer '+((d.style||p.drawerStyle)==='minimal'?'simple':(d.style||p.drawerStyle)));n.dataset.id=d.id;n.style.setProperty('--drawer',`url(${woods[d.wood||p.wood]||walnut})`);if(opened===d.id)n.classList.add('open');const well=el('div','well'),tray=el('div','tray'),tiles=el('div','tiles'),face=el('div','face'),label=el('div','label'),handle=el('div','handle');label.append(el('span','',d.name));face.append(label,handle);face.tabIndex=0;face.title=mode?'点击铭牌改名':'悬停打开 · 右键管理';if(mode==='edit')face.classList.add('edit-face');for(const item of d.items)tiles.append(tile(item,d));let add=btn('',()=>{mode='settings';tab='drawers';setOpen(null,true);render();const box=el('div','foot'),input=el('input');input.placeholder='文件或文件夹完整路径';box.append(input,btn('添加',()=>{const p=input.value.trim();if(p){mode='';insert(d.id,[p])}}));panel.prepend(box);input.focus();layout()},'tile add');add.append(el('span','symbol','＋'),el('span','caption','添加'));tiles.append(add);tray.append(tiles);const openName=el('div','open-name',d.name);n.append(well,tray,face,openName);ds.append(n);face.onclick=()=>{if(mode==='edit'){tab='drawers';renderPanel();panel.querySelector(`[data-edit-id="${CSS.escape(d.id)}"]`)?.focus();}else if(!mode)setOpen(opened===d.id&&!p.hover?null:d.id)};face.ondblclick=()=>{mode='edit';tab='drawers';setOpen(null,true);render();panel.querySelector(`[data-edit-id="${CSS.escape(d.id)}"]`)?.focus();};n.onmouseenter=()=>schedule(d.id);n.onmouseleave=()=>closeSoon();}renderPanel();layout().catch(()=>{});}
 // A kraft document envelope and its paper are separate visual layers. The animation
 // stays inside the drawer's allocated region and never participates in hit testing.
 function fileBag(n,path,kind,rect=null){
@@ -119,7 +169,7 @@ if(tab==='drawers'){for(const [i,d] of state.drawers.entries()){const row=el('di
 if(tab==='appearance'){setting('柜体不透明度',range('opacity',20,100,5,'%'));panel.append(el('p','','100% 完全不透明；20% 最透明。设置与右键菜单始终清晰。'));swatches('frame');swatches('wood');setting('边框样式',select([['classic','经典'],['rounded','圆润'],['minimal','极简']],state.prefs.frameStyle,v=>pref('frameStyle',v)));setting('默认抽屉样式',select([['atelier','复古铭牌'],['library','图书卡片'],['minimal','极简拉手']],state.prefs.drawerStyle,v=>pref('drawerStyle',v)));}
 if(tab==='motion'){setting('悬停自动开合',check('hover'));setting('打开延迟',range('openDelay',0,800,25,' ms'));setting('关闭延迟',range('closeDelay',80,1200,20,' ms'));setting('拖出即播放碎纸动画',check('shredOnRemove'));panel.append(el('p','','默认仅移出收纳记录，原文件不变。'));}
 if(tab==='layout'){setting('整体缩放',range('scale',35,200,5,'%'));setting('抽屉字体',select([['yahei','微软雅黑'],['song','宋体'],['hei','黑体'],['segoe','Segoe UI']],state.prefs.fontFamily,v=>pref('fontFamily',v)));setting('抽屉及图标文字大小',range('fontSize',9,20,1,' px'));setting('快捷方式图标大小',range('iconSize',24,48,2,' px'));setting('四边磁吸（24px）',check('snap'));setting('自由摆放时展开方向',select([['auto','按剩余空间自动判断'],['dock','优先默认向下'],['up','优先向上'],['down','优先向下']],state.prefs.openingDirection,v=>pref('openingDirection',v)));panel.append(el('p','','贴边时始终朝屏幕内部展开；自由摆放时空间不足会自动改向或缩短托盘。'));setting('贴边方向',select([['free','自由摆放'],['top','顶部 · 向下'],['bottom','底部 · 向上'],['left','左侧 · 向右'],['right','右侧 · 向左']],state.prefs.edge,v=>change(s=>{s.prefs.edge=v;if(v!=='free')s.prefs.snap=true}).then(render).catch(()=>{})));setting('始终置顶',check('topmost'));}
-if(tab==='about'){panel.append(el('h2','','Drawer Studio 3.4'),el('p','','木质桌面抽屉 · 独立设置中心 · 四边磁吸'),el('p','','碎纸机模块源自 LionZLH/screen-shredder v0.2.4，保留原作者署名与 PolyForm Noncommercial 1.0.0 许可。个人非商业使用。'));panel.append(btn('项目主页',()=>invoke('open_external_url',{url:'https://github.com/DrXUTong/DrawerStudio-V3'}).catch(fail)));}
+if(tab==='about'){panel.append(el('h2','','Drawer Studio 3.4.1'),el('p','','木质桌面抽屉 · 独立设置中心 · 四边磁吸'),el('p','','碎纸机模块源自 LionZLH/screen-shredder v0.2.4，保留原作者署名与 PolyForm Noncommercial 1.0.0 许可。个人非商业使用。'));panel.append(btn('项目主页',()=>invoke('open_external_url',{url:'https://github.com/DrXUTong/DrawerStudio-V3'}).catch(fail)));}
 if(tab==='audio'){setting('抽屉音效',check('sound'));setting('独立音量',range('volume',0,100,1,'%'));for(const [k,t] of [['open','拉开'],['close','合拢']]){const r=el('div','foot'),f=el('input');f.type='file';f.accept='.wav,.mp3,.ogg';f.style.display='none';f.onchange=()=>{const file=f.files?.[0];if(!file)return;if(file.size>1500000){notify('请选择小于 1.5 MB 的音效');return}const reader=new FileReader();reader.onload=()=>{try{localStorage.setItem('drawer-audio-'+k,reader.result);notify('音效已保存')}catch(e){fail(e)}};reader.readAsDataURL(file)};r.append(btn(t+' · 导入',()=>f.click()),btn('试听',()=>play(k==='open',true)),btn('恢复默认',()=>{localStorage.removeItem('drawer-audio-'+k);notify('已恢复默认')}),f);panel.append(r)}panel.append(el('p','','碎纸机的音效和主题在原机身铭牌 / 灯钮中设置。'));}
 if(tab==='system'){let a=el('input');a.type='checkbox';a.checked=auto;a.onchange=async()=>{try{auto=await invoke('drawer_autostart',{enabled:a.checked});a.checked=auto}catch(e){a.checked=auto;fail(e)}};a.disabled=!desktop;if(desktop)invoke('drawer_autostart',{enabled:null}).then(v=>{auto=v;if(a.isConnected)a.checked=v}).catch(fail);setting('开机启动（安装版）',a);panel.append(btn('打开碎纸机',()=>invoke('drawer_show_shredder').catch(fail)),btn('隐藏碎纸机',()=>invoke('drawer_hide_shredder').catch(fail)));const f=el('input');f.type='file';f.accept='.xml,.json';f.style.display='none';f.onchange=()=>importConfig(f.files?.[0]);panel.append(btn('导入 V2 XML / V3 JSON',()=>f.click()),f,btn('备份 JSON…',exportConfig,'backup-button'),el('p','','旧版配置：%LOCALAPPDATA%\\DrawerStudio\\cabinet.xml；导入会替换当前抽屉，请先备份。'));}
 if(tab==='history'){panel.append(el('p','','只恢复抽屉收纳记录，不涉及真实文件。清空碎纸机纸屑也不会删除这里的恢复记录。'));for(const r of [...state.removed].reverse()){const h=el('div','history');h.append(el('span','',r.drawerName+' / '+base(r.path)),btn('恢复',async()=>{try{await serial.catch(()=>{});state=normalize(await invoke('drawer_restore',{id:r.id}));render()}catch(e){fail(e)}}));panel.append(h)}if(!state.removed.length)panel.append(el('p','','暂无移出记录。'));}}
