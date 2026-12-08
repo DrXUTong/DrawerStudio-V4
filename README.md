@@ -17,7 +17,7 @@ Drawer Studio 是以拟物化收纳为主体的 Windows 桌面工具。将快捷
 
 ## 安装与构建
 
-GitHub Actions → **Build Drawer Studio for Windows** → **Run workflow** → 下载 `DrawerStudio-Windows-x64` artifact → 解压并运行 NSIS 安装程序。当前为 3.4.0 源码，需云端编译验证；见 [构建指南](GitHub云编译指南.md)。
+GitHub Actions → **Build Drawer Studio for Windows** → **Run workflow** → 下载 `DrawerStudio-Windows-x64` artifact → 解压并运行 NSIS 安装程序。当前为 3.4.1 源码，需云端编译验证；见 [构建指南](GitHub云编译指南.md)。
 
 ## 使用
 
@@ -44,3 +44,11 @@ GitHub Actions → **Build Drawer Studio for Windows** → **Run workflow** → 
 - 自由摆放时根据当前显示器工作区的上下剩余空间决定开启方向；空间不足时优先换方向，必要时缩短托盘并保留滚动。四边吸附时保持向屏幕内部展开。设置中心 → 布局 → 自由摆放时展开方向可调。
 - 展开前预计算几何并先提交原生窗口尺寸/位置，向上展开时使用柜体锚点，收起后回到原位置。
 - 已在模拟原生接口的 Chromium 中测试方向选择、布局请求顺序、文件袋动画、备份成功/取消反馈；Windows 原生保存对话框、DPI/多显示器位置与动画表现需要云编译和实机验证。
+
+
+### 3.4.1 更新：拖出快捷方式修复
+
+- 拖动使用固定尺寸的牛皮纸文件袋，长文件名省略显示，不再出现长条文字拖影。
+- 拖动时隐藏原图标的视觉层，松手、取消或异常时清理；成功移出后保留恢复记录。
+- Windows 原生鼠标状态用于窗口外释放的补充检测。按 Esc 或取消拖动不删除记录。
+- 移除只影响抽屉收纳记录，不删除原始文件。
