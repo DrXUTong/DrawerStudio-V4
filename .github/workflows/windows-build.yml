@@ -1,0 +1,66 @@
+name: Build Drawer Studio for Windows
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: drawer-studio-windows-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  windows-x64:
+    runs-on: windows-2025
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      CARGO_TERM_COLOR: always
+      CARGO_TARGET_DIR: ${{ github.workspace }}/src-tauri/target
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - name: Set up Rust MSVC
+        run: |
+          rustup toolchain install stable-x86_64-pc-windows-msvc --profile minimal
+          rustup override set stable-x86_64-pc-windows-msvc
+          rustc --version
+          cargo --version
+          node --version
+          npm --version
+      - name: Install frontend dependencies
+        run: npm ci --no-audit --no-fund
+      - name: Build Windows x64 NSIS installer
+        run: npm run tauri -- build --target x86_64-pc-windows-msvc --bundles nsis -- --locked
+      - name: Collect installer and checksum
+        run: |
+          $bundle = 'src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis'
+          $installers = @(Get-ChildItem -LiteralPath $bundle -Filter '*-setup.exe' -File)
+          if ($installers.Count -eq 0) { throw 'No NSIS installer generated.' }
+          New-Item -ItemType Directory -Force -Path 'windows-output' | Out-Null
+          foreach ($installer in $installers) {
+            Copy-Item -LiteralPath $installer.FullName -Destination 'windows-output'
+            $hash = (Get-FileHash -LiteralPath $installer.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$hash  $($installer.Name)" | Add-Content -LiteralPath 'windows-output/SHA256SUMS.txt' -Encoding ascii
+          }
+          Copy-Item -LiteralPath 'LICENSE' -Destination 'windows-output'
+          Copy-Item -LiteralPath 'README-DrawerStudio.md' -Destination 'windows-output'
+      - name: Upload Windows installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: DrawerStudio-Windows-x64
+          path: windows-output/
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
