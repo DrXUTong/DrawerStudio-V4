@@ -1305,7 +1305,7 @@ pub fn run() {
     updater::attach(builder)
         .invoke_handler(tauri::generate_handler![
             drawer::drawer_backup, drawer::drawer_restore_anchor, drawer::drawer_space, drawer::drawer_exit_app, drawer::drawer_state, drawer::drawer_save, drawer::drawer_remove, drawer::drawer_restore,
-            drawer::drawer_show_shredder, drawer::drawer_hide_shredder, drawer::drawer_layout, drawer::drawer_move, drawer::drawer_drag, drawer::drawer_autostart, drawer::drawer_launch, drawer::drawer_icon,
+            drawer::drawer_show_shredder, drawer::drawer_hide_shredder, drawer::drawer_layout, drawer::drawer_move, drawer::drawer_drag, drawer::drawer_pointer_state, drawer::drawer_autostart, drawer::drawer_launch, drawer::drawer_icon,
             updater::check_update,
             updater::install_update,
             updater::app_version,

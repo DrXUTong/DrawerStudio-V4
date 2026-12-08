@@ -101,6 +101,17 @@ pub async fn drawer_drag(window:WebviewWindow,snap:bool,top_inset:f64,edge:Strin
  #[cfg(windows)] {tauri::async_runtime::spawn_blocking(move||drag_windows(window,snap,top_inset,edge)).await.map_err(|e|e.to_string())?}
  #[cfg(not(windows))] {let _=(snap,top_inset);window.start_dragging().map_err(|e|e.to_string())?;Ok(edge)}
 }
+// Mouse release fallback for internal shortcut dragging. Coordinates are WebView logical pixels.
+#[tauri::command]
+pub fn drawer_pointer_state(window:WebviewWindow)->Result<Value,String>{
+ if window.label()!="drawer"{return Err("invalid window".into())}
+ #[cfg(windows)] {
+  let c=drag_cursor()?;let origin=window.inner_position().map_err(|e|e.to_string())?;let scale=window.scale_factor().map_err(|e|e.to_string())?;
+  let button=if unsafe{GetSystemMetrics(23)}!=0{2}else{1};let down=unsafe{GetAsyncKeyState(button)}<0;
+  Ok(json!({"x":(c.x-origin.x) as f64/scale,"y":(c.y-origin.y) as f64/scale,"down":down}))
+ }
+ #[cfg(not(windows))] {Err("native pointer tracking is only available on Windows".into())}
+}
 #[tauri::command] pub fn drawer_autostart(app:tauri::AppHandle,enabled:Option<bool>)->Result<bool,String>{use tauri_plugin_autostart::ManagerExt;let m=app.autolaunch();if let Some(on)=enabled{if !super::can_autostart(){return Err("请先安装发行版再启用开机启动".into())}if on{m.enable().map_err(|e|e.to_string())?}else{m.disable().map_err(|e|e.to_string())?}}let now=m.is_enabled().map_err(|e|e.to_string())?;if let Some(t)=app.try_state::<super::AutostartMenu>(){let _=t.0.set_checked(now);}Ok(now)}
 #[tauri::command] pub fn drawer_launch(item_path:String)->Result<(),String>{if !std::path::Path::new(&item_path).exists(){return Err("原文件不存在".into())}
 #[cfg(windows)] {use std::os::windows::ffi::OsStrExt;#[link(name="shell32")]extern "system"{fn ShellExecuteW(hwnd:isize,op:*const u16,file:*const u16,params:*const u16,dir:*const u16,show:i32)->isize;}let w:Vec<u16>=std::ffi::OsStr::new(&item_path).encode_wide().chain(Some(0)).collect();let result=unsafe{ShellExecuteW(0,std::ptr::null(),w.as_ptr(),std::ptr::null(),std::ptr::null(),1)};if result<=32{return Err(format!("Windows 打开失败：{result}"))}Ok(())}
