@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="zh-Hans">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Drawer Studio · 碎纸工具</title>
+  </head>
+  <body>
+    <!-- 浏览器预览工作台（桌面 Tauri 模式下隐藏） -->
+    <div id="desk">
+      <div class="desk-header">
+        <span class="desk-badge">PREVIEW MODE</span>
+        <h1>桌面碎纸机 S-01</h1>
+        <p>点击或将下方测试文件拖入右侧进纸口。预览模式不会删除真实文件。</p>
+      </div>
+
+      <div class="desk-files">
+        <button class="file-card" type="button" draggable="true" data-name="2026_Q4_保密合同.pdf" data-ext="pdf" data-bytes="1420000">
+          <span class="file-tag" data-kind="pdf">PDF</span>
+          <span class="file-name">2026_Q4_保密合同.pdf</span>
+          <span class="file-meta">1.4 MB · 文档</span>
+        </button>
+
+        <button class="file-card" type="button" draggable="true" data-name="十一月报销明细.xlsx" data-ext="xlsx" data-bytes="860000">
+          <span class="file-tag" data-kind="grid">XLSX</span>
+          <span class="file-name">十一月报销明细.xlsx</span>
+          <span class="file-meta">860 KB · 表格</span>
+        </button>
+
+        <button class="file-card" type="button" draggable="true" data-name="屏幕截图_1520.png" data-ext="png" data-bytes="3800000">
+          <span class="file-tag" data-kind="photo">PNG</span>
+          <span class="file-name">屏幕截图_1520.png</span>
+          <span class="file-meta">3.8 MB · 图片</span>
+        </button>
+
+        <button class="file-card" type="button" draggable="true" data-name="旧版设计稿_废弃" data-ext="" data-dir="1" data-bytes="5200000">
+          <span class="file-tag" data-kind="folder">DIR</span>
+          <span class="file-name">旧版设计稿_废弃/</span>
+          <span class="file-meta">文件夹 · 整夹</span>
+        </button>
+        <button class="file-card file-card-matrix" type="button" draggable="true" data-name="matrix_payload.rs" data-ext="rs" data-bytes="102400">
+          <span class="file-tag" data-kind="matrix">CODE</span>
+          <span class="file-name">matrix_payload.rs</span>
+          <span class="file-meta">102 KB · 🕶️ 黑客代码雨</span>
+        </button>
+      </div>
+
+      <div class="desk-actions">
+        <button id="demo-batch" class="desk-btn" type="button">连碎 4 份文件</button>
+        <button id="demo-matrix" class="desk-btn desk-btn-matrix" type="button">🕶️ 代码雨彩蛋</button>
+        <button id="demo-gallery" class="desk-btn" type="button">纸张图鉴 · 换一批</button>
+      </div>
+    </div>
+
+    <!-- 悬浮在屏幕右侧的精密碎纸机主体 -->
+    <div id="machine" data-mode="strip" data-skin="dark" data-skin-kind="image" data-tone="dark">
+      <!-- 收缩态露在屏幕最右边缘的金属侧耳 -->
+      <div class="dock-ear" aria-hidden="true">
+        <!-- 收起时露在屏幕边的侧耳：和机身同一块磨砂金属。
+             上：跟机身喇叭孔一样的打孔（握把）；下：丝印小废纸篓（拖文件靠近时掀盖）。
+             空仓时是普通丝印色；有纸屑变琥珀、快满变橙、卡纸变红（跟机身指示灯同一套颜色） -->
+        <span class="ear-grille"></span>
+        <svg class="ear-trash" viewBox="0 0 20 24" width="15" height="18">
+          <path class="ear-body" d="M4.2 8.2h11.6l-1.1 12.6a1.6 1.6 0 0 1-1.6 1.4H6.9a1.6 1.6 0 0 1-1.6-1.4z" />
+          <path class="ear-ribs" d="M8.1 11v8.3M10 11v8.3M11.9 11v8.3" />
+          <g class="ear-lid">
+            <path d="M2.6 6.3h14.8" />
+            <path d="M7.6 6.1V4.6c0-.6.5-1 1-1h2.8c.6 0 1 .4 1 1v1.5" />
+          </g>
+        </svg>
+      </div>
+
+      <div class="chassis">
+        <!-- 顶部三层立体进纸结构：后导纸坡(z:2) -> 进纸纸张(z:5) -> 前唇与机头面板(z:8) -->
+        <div class="head-assembly">
+          <!-- 层1：机头顶部后导纸坡与黑色碎纸缝隙后壁 -->
+          <div class="throat-back" aria-hidden="true">
+            <div class="throat-cavity">
+              <div class="roller roller-back"></div>
+            </div>
+          </div>
+
+          <!-- 层2：严格对齐碎纸缝隙正中央的裁剪舞台（纸张实打实插进缝隙里） -->
+          <div class="feed-stage">
+            <div id="pile" hidden></div>
+          </div>
+
+          <!-- 层3：碎纸口前唇 + 精密阳极氧化机头前面板 -->
+          <div class="shredder-head">
+            <div class="throat-front-lip" aria-hidden="true">
+              <div class="roller roller-front"></div>
+              <div class="slot-glow"></div>
+            </div>
+
+            <!-- 前面板控制区 -->
+            <div class="control-deck">
+              <div class="deck-top">
+                <div class="brand-cluster">
+                  <button id="lamp" type="button" aria-pressed="true" aria-label="声音已开启" title="切换机械音效">
+                    <span class="led-core"></span>
+                  </button>
+                  <button id="skin-toggle" class="brand-text" type="button" title="单击换主题 · 长按自由搭配">
+                    <span class="model-id">S-01</span>
+                    <span id="skin-label" class="safety-tag">DARK</span>
+                  </button>
+                </div>
+
+                <div class="vent-grille" aria-hidden="true">
+                  <i></i><i></i><i></i><i></i><i></i><i></i>
+                  <i></i><i></i><i></i><i></i><i></i><i></i>
+                </div>
+              </div>
+
+              <!-- 微型 OLED 状态屏 -->
+              <div class="oled-screen">
+                <div class="oled-meta">
+                  <span class="oled-dot"></span>
+                  <span id="oled-state">STANDBY</span>
+                  <span id="oled-counter">000</span>
+                </div>
+                <p id="status" role="status">拖入文件 · 放入废纸篓</p>
+              </div>
+
+              <!-- 底部实体控制条：三档销毁模式 + 选文件 -->
+              <div class="deck-controls">
+                <div class="mode-switch" role="group" aria-label="销毁模式">
+                  <button id="mode-strip" class="mode-btn is-active" type="button" data-mode="strip">条切</button>
+                  <button id="mode-cross" class="mode-btn" type="button" data-mode="cross">粒碎</button>
+                  <button id="mode-burn" class="mode-btn" type="button" data-mode="burn">焚毁</button>
+                </div>
+                <!-- 撤销键：有可以撤销的就亮灯，按下去把上一批文件放回原处（选文件挪到了托盘菜单） -->
+                <button id="undo-key" class="hw-btn undo-key" type="button" title="没有可以撤销的" aria-label="撤销上一次碎纸">
+                  <span class="hw-btn-dot"></span>
+                  <span class="undo-key-label">撤销</span>
+                </button>
+              </div>
+            </div>
+
+            <!-- 底部出纸金属导口 -->
+            <div class="exit-chute" aria-hidden="true"></div>
+          </div>
+        </div>
+
+        <!-- 下方半透明熏黑亚克力集纸仓 & 实时柔性物理碎纸画布 -->
+        <div id="waste-bin" class="waste-bin">
+          <div class="bin-glass" aria-hidden="true">
+            <div class="bin-scale">
+              <span class="bin-max-label">MAX</span>
+              <span></span>
+              <span></span>
+              <span></span>
+            </div>
+          </div>
+          <canvas id="shred-canvas"></canvas>
+          <div class="bin-footer">
+            <button id="dump" class="dump-btn" type="button" hidden>
+              <span id="dump-text">倒掉纸屑</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
