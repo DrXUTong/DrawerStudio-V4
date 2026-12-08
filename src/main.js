@@ -649,8 +649,15 @@ function hitVisibleBody(x, y) {
 // 什么时候机身要留在屏幕上。仓里有纸屑不算：碎完照样缩回去，不挡屏幕，
 // 侧耳上的小灯会变成琥珀色（快满变橙）提醒还有纸屑；鼠标碰一下侧耳就出来。
 // 卡纸时留着（要提醒用户倒纸屑）。
+let shredderAutoHide = true, shredderHideDelay = 1200;
+function applyDrawerShredderPrefs(p) {
+  shredderAutoHide = p?.shredderAutoHide !== false;
+  shredderHideDelay = Math.max(500,Math.min(5000,Number(p?.shredderHideDelay)||1200));
+  if (!shredderAutoHide) machine.classList.add("open");
+  window.dispatchEvent(new Event("shredder-wake"));
+}
 function wantsOpen() {
-  return !!desktop || draggingPos || resizing || shredding || rewinding || !!jam || machine.classList.contains("pour-hold") || Date.now() < holdUntil;
+  return (!!desktop && !shredderAutoHide) || draggingPos || resizing || shredding || rewinding || !!jam || machine.classList.contains("pour-hold") || Date.now() < holdUntil;
 }
 
 // 收着的时候要用到仓的位置（托盘里点倒纸屑 / 撤销）：先滑出来，等滑到位
@@ -676,7 +683,7 @@ async function syncChrome(x, y) {
   } else {
     earHoverAt = 0;
   }
-  if (overBody) holdUntil = Date.now() + 700;
+  if (overBody) holdUntil = Math.max(holdUntil, Date.now() + shredderHideDelay);
   const open = overBody || wantsOpen();
   machine.classList.toggle("open", open);
   if (!open && mixOpen) closeMix(); // 机身收回去了，面板也收起
@@ -3033,7 +3040,8 @@ window.addEventListener("drop", async (event) => {
 async function boot() {
   desktop = await connectDesktop();
   if (!desktop) return;
-  machine.classList.add("open"); // Drawer Studio: the auxiliary tool is expanded on startup.
+  machine.classList.add("open"); // Show briefly at startup, then retract when idle.
+  holdUntil = Math.max(holdUntil, Date.now()+3000);
   // 诊断日志接到 diag.log，并记下这次启动的环境
   if (desktop.diagAppend) {
     attachDiagSink((lines) => desktop.diagAppend(lines));
@@ -3065,6 +3073,9 @@ async function boot() {
 
   await desktop.onMenu("drawer-wake", async () => { window.dispatchEvent(new Event("shredder-wake")); await ensureOut(4500); });
   const {listen}=await import("@tauri-apps/api/event");
+  const {invoke}=await import("@tauri-apps/api/core");
+  try { applyDrawerShredderPrefs((await invoke("drawer_state")).prefs); } catch {}
+  await listen("drawer-shredder-prefs", ({payload})=>applyDrawerShredderPrefs(payload));
   await listen("drawer-shred", ({payload:r}) => enqueue(async()=>{
     window.dispatchEvent(new Event("shredder-wake")); await ensureOut(4000);
     if (jam || binIsFull()) { setOled("BIN FULL", "快捷方式已移除 · 可在抽屉设置中恢复"); return; }

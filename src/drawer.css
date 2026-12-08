@@ -108,3 +108,39 @@ nav{flex-shrink:0}
 body.item-dragging .tile img,body.item-dragging .tile .symbol{transform:none!important;filter:none!important}
 body.item-dragging .tile .caption{position:static!important;background:none!important}
 body.item-dragging,body.item-dragging .tile{cursor:grabbing!important;user-select:none}
+
+/* 3.4.2: stable resize grip on the inward corner, even while a tray is open. */
+#cabinet[data-edge=bottom] #resize{top:auto;bottom:calc(var(--closed-h) - 20px);cursor:nesw-resize}
+#cabinet[data-edge=left] #resize{left:calc(var(--closed-w) - 19px);right:auto;bottom:auto;top:calc(var(--closed-h) - 20px)}
+#cabinet[data-edge=right] #resize{left:auto;right:calc(var(--closed-w) - 19px);bottom:auto;top:calc(var(--closed-h) - 20px)}
+#cabinet.live-resize #resize{opacity:1;color:#ffe1a8;filter:drop-shadow(0 0 3px #f2be70);}
+#cabinet.live-resize .tile img,#cabinet.live-resize .tile .symbol{transform:none!important;}
+
+/* 3.4.2: body-level effects, independent of cabinet zoom, opacity and tray clipping. */
+body > .file-bag,body > .drag-bag{position:fixed;z-index:3000;pointer-events:none;overflow:visible;transform-origin:center;will-change:transform,opacity;}
+body > .drag-bag{transform:translate(-50%,-50%) rotate(-7deg) scale(var(--bag-scale,1));}
+body > .file-bag{animation:none;}
+body > .bag-flight{animation:none;}
+body > .file-bag .bag-paper{animation-duration:.72s;}
+body > .drag-bag.bag-flight .drag-bag-paper{animation:paper-exit342 .72s ease-out both;}
+@keyframes paper-exit342{0%{transform:translateY(0)}60%,100%{transform:translateY(-9px)}}
+
+/* 3.4.3: a compact brass light ring and press/rebound, without layout changes. */
+.tile .launch-indicator{position:absolute;top:1px;left:50%;width:calc(var(--icon-size) + 10px);height:calc(var(--icon-size) + 10px);transform:translateX(-50%);border-radius:10px;z-index:8;pointer-events:none;user-select:none;display:block;}
+.tile .launch-mark{position:absolute;bottom:0;right:0;width:15px;height:15px;border-radius:50%;display:grid;place-items:center;font:700 10px/1 "Segoe UI",sans-serif;color:#443018;background:linear-gradient(#ffe5aa,#c79b57);box-shadow:0 1px 3px #24170c99;opacity:0;}
+.tile .launch-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;}
+.tile.launch-pending .launch-indicator{border:1px solid #edc583;box-shadow:0 0 8px #eebd7088;animation:launch-wait343 .65s ease-in-out infinite alternate;}
+.tile.launch-pending > :is(img,.symbol){animation:launch-press343 .18s ease-out both;}
+.tile.launch-success .launch-indicator{border:1px solid #f6d99c;box-shadow:0 0 11px #f6c77599,inset 0 0 8px #f5ce7644;animation:launch-flare343 .7s ease-out both;}
+.tile.launch-success .launch-mark,.tile.launch-error .launch-mark{opacity:1;animation:launch-mark343 .22s ease-out both;}
+.tile.launch-success > :is(img,.symbol){animation:launch-bounce343 .44s cubic-bezier(.2,.72,.25,1) both;}
+.tile.launch-error .launch-indicator{border:1px solid #f29a83;box-shadow:0 0 6px #e15e4888;}
+.tile.launch-error .launch-mark{background:#e99e89;color:#4c2118;}
+.tile.launch-error > :is(img,.symbol){animation:launch-error343 .28s ease-out both;}
+@keyframes launch-press343{0%{scale:1}45%{scale:.86}100%{scale:.95}}
+@keyframes launch-wait343{from{opacity:.45}to{opacity:1}}
+@keyframes launch-bounce343{0%{scale:.95;translate:0 0}38%{scale:1.09;translate:0 -2px}68%{scale:.98;translate:0 0}100%{scale:1;translate:0 0}}
+@keyframes launch-flare343{0%{opacity:.9}25%{opacity:1}75%{opacity:.85}100%{opacity:0}}
+@keyframes launch-mark343{0%{scale:.45;opacity:0}75%{scale:1.12;opacity:1}100%{scale:1;opacity:1}}
+@keyframes launch-error343{0%,100%{translate:0 0}30%{translate:-2px 0}65%{translate:2px 0}}
+@media(prefers-reduced-motion:reduce){.tile.launch-pending .launch-indicator,.tile.launch-success .launch-indicator,.tile.launch-success .launch-mark,.tile.launch-error .launch-mark,.tile.launch-pending > :is(img,.symbol),.tile.launch-success > :is(img,.symbol),.tile.launch-error > :is(img,.symbol){animation:none!important}}
