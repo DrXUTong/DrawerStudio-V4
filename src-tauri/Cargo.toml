@@ -1,6 +1,6 @@
 [package]
 name = "drawer-studio"
-version = "3.4.1"
+version = "3.4.3"
 description = "Drawer Studio - 木质桌面抽屉与可选碎纸工具"
 edition = "2021"
 

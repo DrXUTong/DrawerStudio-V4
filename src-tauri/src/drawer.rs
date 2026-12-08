@@ -6,7 +6,7 @@ static LOCK: Mutex<()> = Mutex::new(());
 fn path(app: &tauri::AppHandle) -> Result<PathBuf,String> { let d=app.path().app_data_dir().map_err(|e|e.to_string())?; std::fs::create_dir_all(&d).map_err(|e|e.to_string())?; Ok(d.join("drawer-state.json")) }
 fn initial()->Value { json!({"rev":0,"drawers":[{"id":"research","name":"科研软件","items":[]},{"id":"office","name":"办公软件","items":[]},{"id":"teaching","name":"教学资料","items":[]},{"id":"tools","name":"常用工具","items":[]}],"removed":[],"prefs":{"frame":"walnut","wood":"walnut","frameStyle":"classic","drawerStyle":"atelier","scale":100,"opacity":100,"hover":true,"openDelay":130,"closeDelay":320,"volume":25,"sound":true,"snap":true,"topmost":false}}) }
 fn read(app:&tauri::AppHandle)->Result<Value,String>{let p=path(app)?; if !p.exists(){return Ok(initial())} let s=std::fs::read_to_string(p).map_err(|e|e.to_string())?; serde_json::from_str(&s).map_err(|e|e.to_string())}
-fn write(app:&tauri::AppHandle, mut v:Value)->Result<Value,String>{let p=path(app)?; v["rev"]=json!(v["rev"].as_u64().unwrap_or(0)+1); let tmp=p.with_extension("tmp"); std::fs::write(&tmp,serde_json::to_vec_pretty(&v).map_err(|e|e.to_string())?).map_err(|e|e.to_string())?; std::fs::rename(&tmp,&p).map_err(|e|e.to_string())?; let _=app.emit_to("drawer","drawer-state-changed",&v); Ok(v)}
+fn write(app:&tauri::AppHandle, mut v:Value)->Result<Value,String>{let p=path(app)?; v["rev"]=json!(v["rev"].as_u64().unwrap_or(0)+1); let tmp=p.with_extension("tmp"); std::fs::write(&tmp,serde_json::to_vec_pretty(&v).map_err(|e|e.to_string())?).map_err(|e|e.to_string())?; std::fs::rename(&tmp,&p).map_err(|e|e.to_string())?; let _=app.emit_to("drawer","drawer-state-changed",&v); let _=app.emit_to("main","drawer-shredder-prefs",&v["prefs"]); Ok(v)}
 #[tauri::command] pub fn drawer_state(app:tauri::AppHandle)->Result<Value,String>{let _g=LOCK.lock().map_err(|e|e.to_string())?;read(&app)}
 #[tauri::command] pub fn drawer_save(app:tauri::AppHandle,state:Value)->Result<Value,String>{let _g=LOCK.lock().map_err(|e|e.to_string())?;let old=read(&app)?;if state["rev"]!=old["rev"]{return Err("配置已变化，请刷新后重试".into())} if !state["drawers"].is_array()||!state["removed"].is_array()||!state["prefs"].is_object(){return Err("无效配置".into())} write(&app,state)}
 #[tauri::command] pub fn drawer_remove(app:tauri::AppHandle,drawer_id:String,item_path:String,shred:bool)->Result<Value,String>{let _g=LOCK.lock().map_err(|e|e.to_string())?;let mut v=read(&app)?;let d=v["drawers"].as_array_mut().ok_or("抽屉配置错误")?.iter_mut().find(|d|d["id"].as_str()==Some(drawer_id.as_str())).ok_or("抽屉不存在")?;let name=d["name"].clone();let items=d["items"].as_array_mut().ok_or("收纳记录错误")?;let index=items.iter().position(|x|x.as_str()==Some(item_path.as_str())).ok_or("快捷方式不存在")?;items.remove(index);let id=format!("{}-{}",std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(|e|e.to_string())?.as_nanos(),v["rev"].as_u64().unwrap_or(0));let record=json!({"id":id,"drawerId":drawer_id,"drawerName":name,"path":item_path,"index":index});v["removed"].as_array_mut().ok_or("历史记录错误")?.push(record.clone());let saved=write(&app,v)?;if shred{if let Some(w)=app.get_webview_window("main"){let _=w.show();let _=w.emit("drawer-wake",());let _=w.emit("drawer-shred",record);}} Ok(saved)}
@@ -26,7 +26,7 @@ pub fn drawer_space(window:WebviewWindow,closed_height:f64)->Result<Value,String
  Ok(json!({"above":((y-a.position.y as f64)/scale).max(0.0),"below":((a.position.y as f64+a.size.height as f64-y)/scale-closed_height).max(0.0),"width":a.size.width as f64/scale,"height":a.size.height as f64/scale}))
 }
 #[tauri::command]
-pub fn drawer_layout(window:WebviewWindow,width:f64,height:f64,topmost:bool,edge:String,inset:f64,free_offset_y:f64)->Result<(),String>{
+pub fn drawer_layout(window:WebviewWindow,width:f64,height:f64,topmost:bool,edge:String,inset:f64,free_offset_y:f64,persist:Option<bool>)->Result<(),String>{
  if window.label()!="drawer"{return Err("invalid window".into())}
  let mut w=width.clamp(100.0,4000.0);let mut h=height.clamp(60.0,4000.0);
  let monitor=window.current_monitor().map_err(|e|e.to_string())?;
@@ -47,9 +47,9 @@ pub fn drawer_layout(window:WebviewWindow,width:f64,height:f64,topmost:bool,edge
  FREE_OFFSET_Y.store(offset,Ordering::SeqCst);
  // Save the cabinet anchor, never the transient expanded window origin.
  let saved_y=y+offset;
- save_pos(&window,x,saved_y);
+ if persist.unwrap_or(true){save_pos(&window,x,saved_y);}
  }else{window.set_size(LogicalSize::new(w,h)).map_err(|e|e.to_string())?;FREE_OFFSET_Y.store(0,Ordering::SeqCst);}
- window.set_always_on_top(topmost).map_err(|e|e.to_string())
+ if persist.unwrap_or(true){window.set_always_on_top(topmost).map_err(|e|e.to_string())}else{Ok(())}
 }
 fn save_pos(window:&WebviewWindow,x:i32,y:i32){if let Ok(p)=path(window.app_handle()){let _=std::fs::write(p.with_file_name("drawer-position.json"),json!({"x":x,"y":y}).to_string());}}
 #[tauri::command] pub fn drawer_hide_shredder(app:tauri::AppHandle)->Result<(),String>{let w=app.get_webview_window("main").ok_or("碎纸机窗口不存在")?;super::set_edge_watch(false);w.hide().map_err(|e|e.to_string())}
