@@ -1,0 +1,199 @@
+import './drawer.css';
+import {invoke} from '@tauri-apps/api/core';
+import {listen} from '@tauri-apps/api/event';
+import {getCurrentWebview} from '@tauri-apps/api/webview';
+import {getCurrentWindow} from '@tauri-apps/api/window';
+import {paperFor} from './paper.js';
+import {frameUrl, frameKeyFor} from './sheets.js';
+import walnut from './drawer-assets/walnut.png';import oak from './drawer-assets/oak.png';import cherry from './drawer-assets/cherry.png';import ebony from './drawer-assets/ebony.png';
+import openWav from './drawer-assets/drawer-open.wav';import closeWav from './drawer-assets/drawer-close.wav';
+const desktop=!!window.__TAURI_INTERNALS__, $=s=>document.querySelector(s), woods={walnut,oak,cherry,ebony}, woodNames={walnut:'胡桃木',oak:'橡木',cherry:'樱桃木',ebony:'乌木'}, defaults={frame:'walnut',wood:'walnut',frameStyle:'classic',drawerStyle:'atelier',scale:100,hover:true,openDelay:130,closeDelay:320,volume:25,sound:true,snap:true,topmost:false,edge:'free',fontSize:12,fontFamily:'yahei',iconSize:34,opacity:100,shredOnRemove:false,openingDirection:'auto'};
+let state={rev:0,drawers:['科研软件','办公软件','教学资料','常用工具'].map((name,i)=>({id:'demo'+i,name,items:[]})),removed:[],prefs:{...defaults}}, mode='',tab='drawers',opened=null,timer=0,hold=0,drag=null,serial=Promise.resolve(),msgTimer=0,closeTimer=0,layoutTimer=0,auto=false,layoutSig='',iconCache=new Map(), audio=null;
+const cab=$('#cabinet'), panel=$('#panel'), ds=$('#drawers');
+const title=p=>p.split(/[\\/]/).filter(Boolean).pop()||p, base=p=>title(p).replace(/\.(lnk|url|exe)$/i,''), id=()=>globalThis.crypto?.randomUUID?.()||Date.now().toString(36)+Math.random().toString(36).slice(2);
+function notify(t,detail=''){const m=$('#message');m.replaceChildren(el('span','notice-title',t));if(detail)m.append(el('span','notice-detail',detail));m.title=detail;m.hidden=false;clearTimeout(msgTimer);msgTimer=setTimeout(()=>m.hidden=true,detail?4300:2600);}
+function fail(e){notify('操作未完成',String(e));}
+function normalize(s){s.prefs={...defaults,...s.prefs};s.prefs.opacity=clampOpacity(s.prefs.opacity);if(!['auto','dock','up','down'].includes(s.prefs.openingDirection))s.prefs.openingDirection='auto';if(!['top','bottom','left','right','free'].includes(s.prefs.edge))s.prefs.edge='free';return s;}
+function clampOpacity(v){const n=Number(v);return v==null||!Number.isFinite(n)?100:Math.max(20,Math.min(100,n));}
+function applyOpacity(v){cab.style.setProperty('--cabinet-opacity',String(clampOpacity(v)/100));}
+let writing=false;
+let freeDirection='down',freeDepth=214,openSequence=0,openingPending=false,backupBusy=false;
+function change(fn){serial=serial.catch(()=>{}).then(async()=>{const draft=structuredClone(state);fn(draft);if(desktop){writing=true;try{state=normalize(await invoke('drawer_save',{state:draft}));}finally{writing=false;}}else {state=draft;localStorage.setItem('drawer-preview',JSON.stringify(state));}return state;}).catch(async e=>{fail(e);if(desktop)state=normalize(await invoke('drawer_state'));throw e;});return serial;}
+function el(tag,cls,text){let n=document.createElement(tag);if(cls)n.className=cls;if(text!==undefined)n.textContent=text;return n;}
+function btn(text,fn,cls=''){const n=el('button',cls,text);n.type='button';n.onclick=fn;return n;}
+function getDrawer(did){return state.drawers.find(d=>d.id===did)}
+// Keep resize requests ordered so a delayed close cannot clip an opening drawer.
+let resizeQueue=Promise.resolve(), requestedLayout='', layoutGeneration=0, cabinetScale=1;
+function layout(immediate=false){
+  clearTimeout(layoutTimer);const generation=++layoutGeneration;
+  const p=state.prefs,edge=p.snap?p.edge:'free',vertical=edge==='left'||edge==='right';applyOpacity(p.opacity);
+  cab.dataset.edge=edge;cab.style.setProperty('--label-size',p.fontSize+'px');cab.style.setProperty('--icon-size',p.iconSize+'px');cab.style.setProperty('--label-font',({yahei:'"Microsoft YaHei UI",sans-serif',song:'SimSun,serif',hei:'SimHei,sans-serif',segoe:'"Segoe UI","Microsoft YaHei UI",sans-serif'})[p.fontFamily]||'"Microsoft YaHei UI",sans-serif');
+  const cw=vertical?194:Math.max(330,32+176*state.drawers.length),ch=vertical?58+74*state.drawers.length:132;
+  const panelW=380,panelH=mode?430:0,menuW=context?264:0,menuH=context?(context.dataset.item==='yes'?406:304):0;
+  const depth=edge==='free'?freeDepth:214, drawerExtra=vertical?220:depth+(edge==='free'&&freeDirection==='up'?24:6);
+  const extraW=Math.max(mode?panelW+8:opened?220:0,menuW?menuW+12:0),extraH=Math.max(mode?panelH+8:opened?drawerExtra:0,menuH?menuH+12:0);
+  const width=vertical?cw+extraW:Math.max(cw,mode?460:0,menuW+16),height=vertical?Math.max(ch,mode?panelH+16:0,menuH+16):ch+extraH;
+  const limitW=vertical?cw+Math.max(mode?panelW+8:220,extraW):Math.max(cw,mode?460:0,menuW+16),limitH=vertical?Math.max(ch,mode?panelH+16:0,menuH+16):ch+Math.max(mode?panelH+8:edge==='free'?238:220,extraH);
+  const scale=Math.max(.20,Math.min((Number(p.scale)||100)/100,(screen.availWidth-4)/limitW,(screen.availHeight-4)/limitH));
+  const offset=edge==='free'&&freeDirection==='up'?extraH:0,previousEdge=cab.dataset.lastEdge;
+  const apply=()=>{if(generation!==layoutGeneration)return Promise.resolve();cabinetScale=scale;cab.style.setProperty('--closed-w',cw+'px');cab.style.setProperty('--closed-h',ch+'px');cab.style.setProperty('--panel-h',panelH+'px');cab.style.setProperty('--tray-depth',depth+'px');cab.style.setProperty('--free-offset',offset+'px');cab.dataset.freeDirection=edge==='free'?freeDirection:'down';cab.style.width=width+'px';cab.style.height=height+'px';cab.style.zoom=scale;
+    if(context){const left=Math.max(8,Math.min(Number(context.dataset.anchorX)||8,width-menuW-8));context.style.setProperty('--menu-x',left+'px');}
+    if(previousEdge&&previousEdge!==edge)requestAnimationFrame(()=>{if(generation===layoutGeneration)animateDock(previousEdge,edge);});
+    cab.dataset.lastEdge=edge;
+    const w=Math.ceil(width*scale),h=Math.ceil(height*scale),topmost=!!p.topmost,freeOffsetY=offset*scale,sig=[w,h,topmost,edge,freeOffsetY].join('/');
+    if(!desktop)return Promise.resolve();if(sig===requestedLayout)return resizeQueue;requestedLayout=sig;
+    resizeQueue=resizeQueue.catch(()=>{}).then(async()=>{if(sig!==requestedLayout||moving)return;try{await invoke('drawer_layout',{width:w,height:h,topmost,edge,inset:7*scale,freeOffsetY});layoutSig=sig;}catch(e){if(requestedLayout===sig)requestedLayout='';fail(e);throw e;}});resizeQueue.catch(()=>{});return resizeQueue;
+  };
+  if(immediate||opened||mode||context||moving||cab.dataset.lastEdge!==edge)return apply();layoutTimer=setTimeout(()=>{apply().catch(()=>{});},320);return Promise.resolve();
+}
+// Plan once, before requesting expanded native geometry. Snapped orientation is never overridden.
+async function planOpening(){
+ const p=state.prefs;if((p.snap?p.edge:'free')!=='free'){freeDirection='down';freeDepth=214;return;}
+ let room={above:Math.max(0,window.screenY||0),below:Math.max(0,screen.availHeight-(window.screenY||0)-132*cabinetScale)};
+ if(desktop)room=await invoke('drawer_space',{closedHeight:132*cabinetScale});
+ const scale=Math.max(.2,cabinetScale),upNeed=238*scale,downNeed=220*scale,above=Math.max(0,room.above||0),below=Math.max(0,room.below||0),policy=p.openingDirection;
+ let direction=(policy==='up')?'up':'down';
+ if(policy==='auto'){direction=below>=downNeed?'down':above>=upNeed?'up':above>below?'up':'down';}
+ else if((direction==='up'?above:below)<(direction==='up'?upNeed:downNeed)&&(direction==='up'?below:above)>(direction==='up'?above:below))direction=direction==='up'?'down':'up';
+ freeDirection=direction;freeDepth=Math.max(40,Math.min(214,Math.floor((direction==='up'?above:below)/scale)-(direction==='up'?26:8)));
+}
+function play(open,force=false){if((!state.prefs.sound&&!force)||state.prefs.volume===0)return;try{audio?.pause();audio=new Audio(localStorage.getItem(open?'drawer-audio-open':'drawer-audio-close')||(open?openWav:closeWav));audio.volume=state.prefs.volume/100;audio.play().catch(()=>{});}catch{}}
+async function setOpen(did,force=false){
+ if(mode&&!force)return;if(opened===did&&!openingPending)return;
+ const seq=++openSequence,prev=opened;openingPending=!!did;
+ try{
+  if(did){if(!prev||!ds.querySelector('.drawer.open'))await planOpening();if(seq!==openSequence)return;opened=did;await layout(true);if(seq!==openSequence)return;await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));if(seq!==openSequence)return;}
+  else opened=null;
+  for(const n of ds.children)n.classList.toggle('open',n.dataset.id===did);
+  if(did&&prev!==did)play(true);else if(!did&&prev)play(false);
+  if(!did)layout();
+ }catch(e){if(seq===openSequence){opened=null;for(const n of ds.children)n.classList.remove('open');layout();fail(e);}}
+ finally{if(seq===openSequence)openingPending=false;}
+}
+function schedule(did){clearTimeout(timer);clearTimeout(closeTimer);if(mode||context||resizing||!state.prefs.hover||drag||moving||openingPending||performance.now()<dockUntil||opened===did)return;timer=setTimeout(()=>setOpen(did),state.prefs.openDelay);}
+function closeSoon(){clearTimeout(timer);clearTimeout(closeTimer);if(mode||context||resizing||!state.prefs.hover||drag||moving)return;closeTimer=setTimeout(()=>{if(context||resizing||drag||moving||mode)return;if(openingPending||Date.now()<hold){closeSoon();return;}if(!ds.querySelector('.drawer.open:hover'))setOpen(null)},Math.max(80,state.prefs.closeDelay));}
+function iconFor(p,n){if(!desktop)return;let cached=iconCache.get(p);if(!cached){cached=invoke('drawer_icon',{itemPath:p}).catch(()=>null);iconCache.set(p,cached);}cached.then(src=>{if(src&&n.isConnected){const img=el('img');img.src=src;img.alt='';n.replaceWith(img);}});}
+function tile(p,d){const n=el('button','tile');n.type='button';n.title=p;const ext=title(p).split('.').pop().slice(0,5).toUpperCase();const sym=el('span','symbol',ext==='LNK'?'APP':ext||'FILE');n.append(sym,el('span','caption',base(p)));iconFor(p,sym);n.addEventListener('pointerdown',e=>{if(e.button!==0)return;drag={did:d.id,p,x:e.clientX,y:e.clientY,active:false,node:n};n.setPointerCapture(e.pointerId);});n.addEventListener('pointermove',e=>{if(!drag||drag.node!==n)return;if(!drag.active&&Math.hypot(e.clientX-drag.x,e.clientY-drag.y)>7){drag.active=true;drag.ghost=el('div','ghost',base(p));document.body.append(drag.ghost);n.style.opacity='.4';}if(drag.active){drag.ghost.style.left=e.clientX+'px';drag.ghost.style.top=e.clientY+'px';$('#shred').classList.toggle('target',inside($('#shred'),e.clientX,e.clientY));}});n.addEventListener('pointerup',async e=>{if(!drag||drag.node!==n)return;const g=drag;drag=null;g.ghost?.remove();n.style.opacity='';$('#shred').classList.remove('target');if(g.active){const tr=n.closest('.drawer');if(!insideDrawer(tr,e.clientX,e.clientY)||inside($('#shred'),e.clientX,e.clientY)){await remove(d.id,p,inside($('#shred'),e.clientX,e.clientY)||state.prefs.shredOnRemove);} }else if(desktop)invoke('drawer_launch',{itemPath:p}).catch(fail);closeSoon();});n.addEventListener('lostpointercapture',()=>{if(drag?.node===n){drag.ghost?.remove();drag=null;n.style.opacity='';$('#shred').classList.remove('target');closeSoon();}});n.dataset.itemPath=p;return n;}
+function inside(n,x,y){if(!n)return false;const r=n.getBoundingClientRect();return x>=r.left&&x<=r.right&&y>=r.top&&y<=r.bottom;}
+function insideDrawer(n,x,y){return inside(n,x,y)|| (n?.classList.contains('open')&&(inside(n.querySelector('.tray'),x,y)||inside(n.querySelector('.face'),x,y)));}
+async function remove(did,p,shred=false){
+ try{hold=Date.now()+1500;clearTimeout(closeTimer);await serial.catch(()=>{});
+  if(!mode&&opened!==did)await setOpen(did,true);
+  const source=ds.querySelector(`[data-id="${CSS.escape(did)}"]`),tileNode=[...(source?.querySelectorAll('.tile[data-item-path]')||[])].find(n=>n.dataset.itemPath===p),rect=tileNode?.getBoundingClientRect();
+  if(desktop)state=normalize(await invoke('drawer_remove',{drawerId:did,itemPath:p,shred}));else await change(s=>{let d=s.drawers.find(d=>d.id===did);d.items=d.items.filter(x=>x!==p);s.removed.push({id:id(),path:p,drawerId:did,drawerName:d.name})});
+  render();const n=ds.querySelector(`[data-id="${CSS.escape(did)}"]`);if(n?.classList.contains('open'))fileBag(n,p,'out',rect);hold=Date.now()+800;closeSoon();
+ }catch(e){fail(e);closeSoon()}
+}
+function render(){hideMenu(false);const p=state.prefs;cab.className=p.frameStyle;cab.dataset.edge=p.snap?p.edge:'free';cab.style.setProperty('--frame',`url(${woods[p.frame]||walnut})`);ds.replaceChildren();if(!getDrawer(opened))opened=null;for(const d of state.drawers){const n=el('section','drawer '+((d.style||p.drawerStyle)==='minimal'?'simple':(d.style||p.drawerStyle)));n.dataset.id=d.id;n.style.setProperty('--drawer',`url(${woods[d.wood||p.wood]||walnut})`);if(opened===d.id)n.classList.add('open');const well=el('div','well'),tray=el('div','tray'),tiles=el('div','tiles'),face=el('div','face'),label=el('div','label'),handle=el('div','handle');label.append(el('span','',d.name));face.append(label,handle);face.tabIndex=0;face.title=mode?'点击铭牌改名':'悬停打开 · 右键管理';if(mode==='edit')face.classList.add('edit-face');for(const item of d.items)tiles.append(tile(item,d));let add=btn('',()=>{mode='settings';tab='drawers';setOpen(null,true);render();const box=el('div','foot'),input=el('input');input.placeholder='文件或文件夹完整路径';box.append(input,btn('添加',()=>{const p=input.value.trim();if(p){mode='';insert(d.id,[p])}}));panel.prepend(box);input.focus();layout()},'tile add');add.append(el('span','symbol','＋'),el('span','caption','添加'));tiles.append(add);tray.append(tiles);const openName=el('div','open-name',d.name);n.append(well,tray,face,openName);ds.append(n);face.onclick=()=>{if(mode==='edit'){tab='drawers';renderPanel();panel.querySelector(`[data-edit-id="${CSS.escape(d.id)}"]`)?.focus();}else if(!mode)setOpen(opened===d.id&&!p.hover?null:d.id)};face.ondblclick=()=>{mode='edit';tab='drawers';setOpen(null,true);render();panel.querySelector(`[data-edit-id="${CSS.escape(d.id)}"]`)?.focus();};n.onmouseenter=()=>schedule(d.id);n.onmouseleave=()=>closeSoon();}renderPanel();layout().catch(()=>{});}
+// A kraft document envelope and its paper are separate visual layers. The animation
+// stays inside the drawer's allocated region and never participates in hit testing.
+function fileBag(n,path,kind,rect=null){
+ if(!n?.isConnected||!n.classList.contains('open'))return;
+ const tray=n.querySelector('.tray'),tr=tray.getBoundingClientRect(),nr=n.getBoundingClientRect(),scale=Math.max(.2,cabinetScale);
+ if(!tr.width||!tr.height)return;
+ const raw=rect||tr,centerX=Math.max(tr.left+25*scale,Math.min(tr.right-25*scale,(raw.left+raw.right)/2)),centerY=Math.max(tr.top+26*scale,Math.min(tr.bottom-26*scale,(raw.top+raw.bottom)/2));
+ const bag=el('div','file-bag '+kind);bag.setAttribute('aria-hidden','true');bag.style.left=(centerX-nr.left)/scale+'px';bag.style.top=(centerY-nr.top)/scale+'px';
+ const edge=cab.dataset.edge,dir=edge==='left'?'right':edge==='right'?'left':edge==='bottom'||(edge==='free'&&freeDirection==='up')?'up':'down';
+ const vec={right:[1,0],left:[-1,0],up:[0,-1],down:[0,1]}[dir];bag.style.setProperty('--dx',vec[0]*29+'px');bag.style.setProperty('--dy',vec[1]*29+'px');
+ const rear=el('div','bag-rear'),paper=el('div','bag-paper'),front=el('div','bag-front');const file=title(path),item={name:file,ext:file.split('.').pop()||'',isDir:false};
+ try{const u=frameUrl(frameKeyFor(paperFor(item)));if(u){const img=el('img');img.src=u;img.alt='';paper.append(img)}else paper.append(el('span','bag-type',item.ext.slice(0,4).toUpperCase()||'FILE'));}catch{paper.append(el('span','bag-type','FILE'))}
+ front.append(el('span','bag-label',file.replace(/\.(lnk|url|exe)$/i,'').slice(0,12)));bag.append(rear,paper,front);n.append(bag);
+ setTimeout(()=>bag.remove(),760);
+}
+async function insert(did,paths){
+ const d=getDrawer(did);if(!d)return;const fresh=[...new Set(paths)].filter(p=>p&&!d.items.some(x=>x.toLowerCase()===p.toLowerCase()));if(!fresh.length)return;
+ try{hold=Date.now()+1800;clearTimeout(closeTimer);await change(s=>s.drawers.find(x=>x.id===did).items.push(...fresh));if(opened!==did||!ds.querySelector('.drawer.open'))await setOpen(did,true);render();await layout(true);
+  const n=ds.querySelector(`[data-id="${CSS.escape(did)}"]`);const count=Math.min(3,fresh.length);hold=Date.now()+850+count*150;
+  for(let i=0;i<count;i++)setTimeout(()=>{if(!n?.isConnected)return;const tileNode=[...n.querySelectorAll('.tile[data-item-path]')].find(t=>t.dataset.itemPath===fresh[i]);if(tileNode){tileNode.classList.add('arriving');setTimeout(()=>tileNode.classList.remove('arriving'),700);}fileBag(n,fresh[i],'in',tileNode?.getBoundingClientRect());},i*150);
+  closeSoon();
+ }catch(e){fail(e);closeSoon();}
+}
+function setting(text,control){const l=el('label','setting');l.append(el('span','',text),control);panel.append(l)}
+function pref(k,v,redraw=true){change(s=>s.prefs[k]=v).then(()=>{if(redraw)render();else layout()}).catch(()=>{})}
+function check(k){let n=el('input');n.type='checkbox';n.checked=!!state.prefs[k];n.onchange=()=>pref(k,n.checked);return n}
+function range(k,min,max,step=1,suffix=''){let w=el('span');w.style.display='flex';w.style.gap='7px';w.style.flex='1';w.style.justifyContent='flex-end';let n=el('input');n.type='range';n.min=min;n.max=max;n.step=step;n.value=state.prefs[k];let label=el('span','',n.value+suffix);n.oninput=()=>{label.textContent=n.value+suffix;if(k==='volume'&&audio)audio.volume=Number(n.value)/100;if(k==='fontSize')cab.style.setProperty('--label-size',n.value+'px');if(k==='iconSize')cab.style.setProperty('--icon-size',n.value+'px');if(k==='opacity')applyOpacity(n.value)};n.onchange=()=>pref(k,Number(n.value),['scale','fontSize','iconSize'].includes(k));w.append(n,label);return w}
+function select(values,current,fn){let n=el('select');for(const [key,txt] of values){let opt=el('option','',txt);opt.value=key;n.append(opt)}n.value=current;n.onchange=()=>fn(n.value);return n}
+function swatches(k){panel.append(el('p','',k==='frame'?'柜体木纹':'默认抽屉木纹'));let r=el('div','swatches');for(const [key,url] of Object.entries(woods)){let n=btn('',()=>pref(k,key),state.prefs[k]===key?'active':'');let im=el('img');im.src=url;n.append(im,el('div','',woodNames[key]));r.append(n)}panel.append(r)}
+function renderPanel(){panel.hidden=!mode;panel.replaceChildren();$('#edit').classList.toggle('active',mode==='edit');$('#settings').classList.toggle('active',mode==='settings');if(!mode)return;const top=el('div','foot');top.append(el('h2','',mode==='edit'?'抽屉管理':'设置中心'),btn('完成',()=>{mode='';render()}));panel.append(top);if(mode==='settings'){const tabs=el('div','tabs');for(const [key,name] of [['drawers','抽屉'],['appearance','外观'],['motion','交互'],['audio','声音'],['layout','布局'],['system','系统'],['history','恢复'],['about','关于']])tabs.append(btn(name,()=>{tab=key;renderPanel();layout()},tab===key?'active':''));panel.append(tabs)}else tab='drawers';
+if(tab==='drawers'){for(const [i,d] of state.drawers.entries()){const row=el('div','editrow');const inp=el('input');inp.value=d.name;inp.dataset.editId=d.id;inp.onchange=()=>{const val=inp.value.trim();if(val)change(s=>s.drawers.find(x=>x.id===d.id).name=val).then(()=>{const n=ds.querySelector(`[data-id="${CSS.escape(d.id)}"]`);if(n){n.querySelector('.label span').textContent=val;n.querySelector('.open-name').textContent=val;}}).catch(()=>{});else inp.value=d.name};inp.onkeydown=e=>{if(e.key==='Enter')inp.blur()};row.append(inp,btn('←',()=>reorder(i,-1),'mini'),btn('→',()=>reorder(i,1),'mini'),btn('删除',()=>{if(state.drawers.length===1){notify('至少保留一个抽屉');return;}confirmAction('删除抽屉及收纳记录？原文件不会删除。').then(ok=>{if(ok)change(s=>{s.drawers=s.drawers.filter(x=>x.id!==d.id)}).then(render).catch(()=>{})})},'mini'));panel.append(row);const sub=el('div','foot');sub.style.marginBottom='9px';sub.append(select([['','跟随全局木纹'],...Object.entries(woodNames)],d.wood||'',v=>change(s=>s.drawers.find(x=>x.id===d.id).wood=v).then(render).catch(()=>{})),select([['','跟随全局样式'],['atelier','复古铭牌'],['library','图书卡片'],['minimal','极简拉手']],d.style||'',v=>change(s=>s.drawers.find(x=>x.id===d.id).style=v).then(render).catch(()=>{})));panel.append(sub)}panel.append(btn('＋ 新建抽屉',addDrawer));}
+if(tab==='appearance'){setting('柜体不透明度',range('opacity',20,100,5,'%'));panel.append(el('p','','100% 完全不透明；20% 最透明。设置与右键菜单始终清晰。'));swatches('frame');swatches('wood');setting('边框样式',select([['classic','经典'],['rounded','圆润'],['minimal','极简']],state.prefs.frameStyle,v=>pref('frameStyle',v)));setting('默认抽屉样式',select([['atelier','复古铭牌'],['library','图书卡片'],['minimal','极简拉手']],state.prefs.drawerStyle,v=>pref('drawerStyle',v)));}
+if(tab==='motion'){setting('悬停自动开合',check('hover'));setting('打开延迟',range('openDelay',0,800,25,' ms'));setting('关闭延迟',range('closeDelay',80,1200,20,' ms'));setting('拖出即播放碎纸动画',check('shredOnRemove'));panel.append(el('p','','默认仅移出收纳记录，原文件不变。'));}
+if(tab==='layout'){setting('整体缩放',range('scale',35,200,5,'%'));setting('抽屉字体',select([['yahei','微软雅黑'],['song','宋体'],['hei','黑体'],['segoe','Segoe UI']],state.prefs.fontFamily,v=>pref('fontFamily',v)));setting('抽屉及图标文字大小',range('fontSize',9,20,1,' px'));setting('快捷方式图标大小',range('iconSize',24,48,2,' px'));setting('四边磁吸（24px）',check('snap'));setting('自由摆放时展开方向',select([['auto','按剩余空间自动判断'],['dock','优先默认向下'],['up','优先向上'],['down','优先向下']],state.prefs.openingDirection,v=>pref('openingDirection',v)));panel.append(el('p','','贴边时始终朝屏幕内部展开；自由摆放时空间不足会自动改向或缩短托盘。'));setting('贴边方向',select([['free','自由摆放'],['top','顶部 · 向下'],['bottom','底部 · 向上'],['left','左侧 · 向右'],['right','右侧 · 向左']],state.prefs.edge,v=>change(s=>{s.prefs.edge=v;if(v!=='free')s.prefs.snap=true}).then(render).catch(()=>{})));setting('始终置顶',check('topmost'));}
+if(tab==='about'){panel.append(el('h2','','Drawer Studio 3.4'),el('p','','木质桌面抽屉 · 独立设置中心 · 四边磁吸'),el('p','','碎纸机模块源自 LionZLH/screen-shredder v0.2.4，保留原作者署名与 PolyForm Noncommercial 1.0.0 许可。个人非商业使用。'));panel.append(btn('项目主页',()=>invoke('open_external_url',{url:'https://github.com/DrXUTong/DrawerStudio-V3'}).catch(fail)));}
+if(tab==='audio'){setting('抽屉音效',check('sound'));setting('独立音量',range('volume',0,100,1,'%'));for(const [k,t] of [['open','拉开'],['close','合拢']]){const r=el('div','foot'),f=el('input');f.type='file';f.accept='.wav,.mp3,.ogg';f.style.display='none';f.onchange=()=>{const file=f.files?.[0];if(!file)return;if(file.size>1500000){notify('请选择小于 1.5 MB 的音效');return}const reader=new FileReader();reader.onload=()=>{try{localStorage.setItem('drawer-audio-'+k,reader.result);notify('音效已保存')}catch(e){fail(e)}};reader.readAsDataURL(file)};r.append(btn(t+' · 导入',()=>f.click()),btn('试听',()=>play(k==='open',true)),btn('恢复默认',()=>{localStorage.removeItem('drawer-audio-'+k);notify('已恢复默认')}),f);panel.append(r)}panel.append(el('p','','碎纸机的音效和主题在原机身铭牌 / 灯钮中设置。'));}
+if(tab==='system'){let a=el('input');a.type='checkbox';a.checked=auto;a.onchange=async()=>{try{auto=await invoke('drawer_autostart',{enabled:a.checked});a.checked=auto}catch(e){a.checked=auto;fail(e)}};a.disabled=!desktop;if(desktop)invoke('drawer_autostart',{enabled:null}).then(v=>{auto=v;if(a.isConnected)a.checked=v}).catch(fail);setting('开机启动（安装版）',a);panel.append(btn('打开碎纸机',()=>invoke('drawer_show_shredder').catch(fail)),btn('隐藏碎纸机',()=>invoke('drawer_hide_shredder').catch(fail)));const f=el('input');f.type='file';f.accept='.xml,.json';f.style.display='none';f.onchange=()=>importConfig(f.files?.[0]);panel.append(btn('导入 V2 XML / V3 JSON',()=>f.click()),f,btn('备份 JSON…',exportConfig,'backup-button'),el('p','','旧版配置：%LOCALAPPDATA%\\DrawerStudio\\cabinet.xml；导入会替换当前抽屉，请先备份。'));}
+if(tab==='history'){panel.append(el('p','','只恢复抽屉收纳记录，不涉及真实文件。清空碎纸机纸屑也不会删除这里的恢复记录。'));for(const r of [...state.removed].reverse()){const h=el('div','history');h.append(el('span','',r.drawerName+' / '+base(r.path)),btn('恢复',async()=>{try{await serial.catch(()=>{});state=normalize(await invoke('drawer_restore',{id:r.id}));render()}catch(e){fail(e)}}));panel.append(h)}if(!state.removed.length)panel.append(el('p','','暂无移出记录。'));}}
+function reorder(i,delta){if(i+delta<0||i+delta>=state.drawers.length)return;change(s=>{let [d]=s.drawers.splice(i,1);s.drawers.splice(i+delta,0,d)}).then(render).catch(()=>{})}
+function addDrawer(){if(state.drawers.length>=8){notify('最多 8 个抽屉');return}mode='edit';tab='drawers';setOpen(null,true);change(s=>s.drawers.push({id:id(),name:'新抽屉',items:[]})).then(()=>{render();panel.querySelector('.editrow:last-of-type input')?.focus()}).catch(()=>{})}
+async function exportConfig(){
+ if(backupBusy)return;backupBusy=true;const b=panel.querySelector('.backup-button');if(b){b.disabled=true;b.textContent='选择保存位置…';}
+ try{await serial;const audio={open:localStorage.getItem('drawer-audio-open'),close:localStorage.getItem('drawer-audio-close')};
+  if(desktop){const saved=await invoke('drawer_backup',{audio});if(saved)notify('备份已保存',saved);}
+  else {const blob=new Blob([JSON.stringify({...state,customAudio:audio,backupFormat:1},null,2)],{type:'application/json'}),a=el('a');a.href=URL.createObjectURL(blob);a.download='DrawerStudio-backup-'+new Date().toISOString().slice(0,10)+'.json';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),1000);notify('已请求下载备份');}
+ }catch(e){fail(e);}finally{backupBusy=false;if(b?.isConnected){b.disabled=false;b.textContent='备份 JSON…';}}
+}
+async function importConfig(file){if(!file)return;try{const txt=await file.text();let next;if(file.name.toLowerCase().endsWith('.xml')){const doc=new DOMParser().parseFromString(txt,'application/xml');const drawers=[...doc.querySelectorAll('DrawerData')].map(n=>({id:id(),name:n.querySelector('Name')?.textContent||'新抽屉',items:[...n.querySelectorAll('Items > string')].map(x=>x.textContent)}));if(!drawers.length)throw Error('没有找到旧版抽屉');next={drawers,prefs:{...defaults},removed:[]};const map={FrameWood:'frame',DrawerWood:'wood',FrameStyle:'frameStyle',DrawerStyle:'drawerStyle'};for(const [from,to] of Object.entries(map)){const v=doc.querySelector(from)?.textContent;if(v)next.prefs[to]=v;}const vol=doc.querySelector('SoundVolume')?.textContent;if(vol)next.prefs.volume=Math.round(Number(vol)*100);const size=doc.querySelector('Size')?.textContent;if(size)next.prefs.scale=Math.max(50,Math.min(160,Math.round(Number(size)*100)));for(const [from,to] of Object.entries({SoundEnabled:'sound',HoverOpen:'hover',Topmost:'topmost',SnapTop:'snap'})){const v=doc.querySelector(from)?.textContent;if(v)next.prefs[to]=v==='true'}}else next=JSON.parse(txt);if(!Array.isArray(next.drawers)||!next.drawers.length||next.drawers.length>8||!next.drawers.every(d=>typeof d.id==='string'&&typeof d.name==='string'&&Array.isArray(d.items)&&d.items.every(x=>typeof x==='string')))throw Error('配置格式不正确');if(!await confirmAction('替换当前抽屉配置？建议先备份。'))return;await change(s=>{s.drawers=next.drawers;s.prefs={...defaults,...next.prefs};s.removed=Array.isArray(next.removed)?next.removed:[]});if(next.customAudio&&typeof next.customAudio==='object'){for(const k of ['open','close']){const v=next.customAudio[k];try{if(typeof v==='string'&&/^data:audio\/[a-z0-9.+-]+;base64,/i.test(v)&&v.length<2200000)localStorage.setItem('drawer-audio-'+k,v);else if(v===null)localStorage.removeItem('drawer-audio-'+k);}catch{}}}mode='';opened=null;render();await layout(true);if(desktop&&state.prefs.edge==='free'&&Number.isInteger(next.position?.x)&&Number.isInteger(next.position?.y)){await invoke('drawer_restore_anchor',{x:next.position.x,y:next.position.y});requestedLayout='';await layout(true);}notify('配置导入成功')}catch(e){fail(e)}}
+$('#close-app').onclick=async()=>{if(!desktop){notify('预览模式：正式软件将退出');return;}const button=$('#close-app');button.disabled=true;try{await serial;await invoke('drawer_exit_app');}catch(e){button.disabled=false;fail(e);}};
+$('#edit').onclick=()=>{mode=mode==='edit'?'':'edit';tab='drawers';setOpen(null,true);render()};$('#settings').onclick=()=>{mode? (mode='',render()):openSettings('drawers')};$('#add').onclick=addDrawer;$('#shred').onclick=()=>desktop&&invoke('drawer_show_shredder').catch(fail);
+// One settings center for menu, toolbar and tray.
+function confirmAction(text){return new Promise(resolve=>{const d=el('dialog','ds-confirm');d.append(el('p','',text));const row=el('div','foot');const done=ok=>{d.close();d.remove();resolve(ok)};row.append(btn('取消',()=>done(false)),btn('确定',()=>done(true)));d.append(row);document.body.append(d);d.addEventListener('cancel',e=>{e.preventDefault();done(false)});d.showModal();});}
+function openSettings(t='drawers'){clearTimeout(timer);clearTimeout(closeTimer);hideMenu();mode='settings';tab=t;setOpen(null,true);render();}
+function editDrawer(did){openSettings('drawers');panel.querySelector(`[data-edit-id="${CSS.escape(did)}"]`)?.focus();}
+// One menu model for all parts of Drawer Studio. Target-specific commands are grouped, not a separate menu.
+let context=null, dockUntil=0;
+function hideMenu(relayout=true){if(!context)return;context.remove();context=null;if(relayout){layout();closeSoon();}}
+function showMenu(e){
+  const d=e.target.closest('.drawer'),did=d?.dataset.id,item=e.target.closest('.tile[data-item-path]')?.dataset.itemPath;
+  const targetName=getDrawer(did)?.name;
+  const anchor=(e.clientX-cab.getBoundingClientRect().left)/cabinetScale;
+  hideMenu(false);clearTimeout(timer);clearTimeout(closeTimer);
+  context=el('div','context-menu');context.dataset.anchorX=anchor;context.dataset.item=item?'yes':'no';context.setAttribute('role','menu');
+  const header=el('div','menu-header');header.append(el('span','menu-brand','DRAWER STUDIO'),el('span','menu-target',targetName||'桌面抽屉'));context.append(header);
+  const entry=(glyph,name,act)=>{const b=btn('',()=>{hideMenu();act()},'menu-row');b.setAttribute('role','menuitem');b.append(el('span','menu-glyph',glyph),el('span','',name));context.append(b);};
+  entry('✎','管理抽屉 / 重命名',()=>did?editDrawer(did):openSettings('drawers'));
+  entry('＋','新建抽屉',addDrawer);
+  entry('◈','外观与材质',()=>openSettings('appearance'));
+  entry('↔','尺寸、字体与磁吸',()=>openSettings('layout'));
+  entry('♫','声音与交互',()=>openSettings('audio'));
+  entry('↶','恢复快捷方式',()=>openSettings('history'));
+  entry('▤','碎纸工具',()=>invoke('drawer_show_shredder').catch(fail));
+  entry('⚙','系统设置',()=>openSettings('system'));
+  if(item&&did){context.append(el('div','menu-rule'));entry('↗','打开此快捷方式',()=>invoke('drawer_launch',{itemPath:item}).catch(fail));entry('−','移出此快捷方式',()=>remove(did,item,false));entry('▤','将此快捷方式投入碎纸机',()=>remove(did,item,true));}
+  cab.append(context);layout();
+}
+document.addEventListener('pointerdown',e=>{if(e.button!==2&&context&&!context.contains(e.target))hideMenu()});
+document.addEventListener('contextmenu',e=>{e.preventDefault();if(!e.target.closest('.context-menu')&&!e.target.closest('dialog'))showMenu(e);});
+// Reflow animation maps the previous row/column to the new dock's interior coordinates.
+// Text and icons are never rotated. The native window is anchored immediately; artwork morphs inside it.
+function animateDock(from,to){
+ if(matchMedia('(prefers-reduced-motion: reduce)').matches)return;
+ const vertical=e=>e==='left'||e==='right', oldV=vertical(from), newV=vertical(to), count=ds.children.length;
+ clearTimeout(timer);clearTimeout(closeTimer);dockUntil=performance.now()+400; const duration=360,easing='cubic-bezier(.22,.78,.25,1)';
+ const animate=(n,frames,ms=duration)=>{for(const a of n.getAnimations())a.cancel();n.animate(frames,{duration:ms,easing});};
+ const rail=$('#rail');
+ const railStart=oldV!==newV?(newV?'scaleX(.72) scaleY(1.18)':'scaleX(.78) scaleY(1.2)'):(to==='bottom'?'translateY(-13px)':to==='right'?'translateX(-13px)':to==='left'?'translateX(13px)':'translateY(13px)');
+ animate(rail,[{transform:railStart,opacity:.72},{transform:'none',opacity:1}]);
+ [...ds.children].forEach((n,i)=>{
+   const fraction=count<=1?0:i/(count-1)-.5;
+   let dx=0,dy=0;
+   if(oldV!==newV){if(newV){dx=fraction*50;dy=(.5*count-i-.5)*74*.76;}else{dx=(.5*count-i-.5)*176*.76;dy=fraction*26;}}
+   else if(newV)dx=to==='right'?-22:22;else dy=to==='bottom'?-20:20;
+   animate(n,[{transform:`translate(${dx}px,${dy}px) scale(.84,.84)`,opacity:.45},{transform:'translate(0,0) scale(1)',opacity:1}],duration);
+ });
+}
+// Native dragging uses physical cursor positions, including outside the webview.
+let moving=false;
+$('#rail').addEventListener('pointerdown',e=>{
+  if(!desktop||e.button!==0||e.target.closest('button')||moving)return;
+  e.preventDefault();hideMenu();clearTimeout(timer);clearTimeout(closeTimer);moving=true;
+  if(opened||openingPending){++openSequence;openingPending=false;opened=null;for(const n of ds.children)n.classList.remove('open');}
+  const oldEdge=state.prefs.snap?state.prefs.edge:'free';
+  invoke('drawer_drag',{snap:!!state.prefs.snap,topInset:7*cabinetScale,edge:oldEdge})
+    .then(async edge=>{moving=false;requestedLayout='';if(edge&&edge!==state.prefs.edge)await change(s=>s.prefs.edge=edge);opened=null;mode='';render();})
+    .catch(fail).finally(()=>{moving=false;closeSoon();});
+});
+const grip=$('#resize');let resizing=false;
+grip.addEventListener('pointerdown',e=>{if(e.button!==0)return;e.preventDefault();e.stopPropagation();resizing=true;const start=e.screenX,startY=e.screenY,scale=Number(state.prefs.scale)||100,edge=state.prefs.edge;let next=scale;grip.setPointerCapture(e.pointerId);const move=ev=>{let dx=ev.screenX-start,dy=ev.screenY-startY;if(edge==='right')dx=-dx;if(edge==='bottom')dy=-dy;next=Math.round(Math.max(35,Math.min(200,scale+(Math.abs(dx)>Math.abs(dy)?dx:dy)*.35)));grip.title='缩放 '+next+'%（松手应用）';};const up=()=>{resizing=false;grip.removeEventListener('pointermove',move);grip.removeEventListener('pointerup',up);grip.removeEventListener('pointercancel',cancel);pref('scale',next);};const cancel=()=>{resizing=false;grip.removeEventListener('pointermove',move);grip.removeEventListener('pointerup',up);grip.removeEventListener('pointercancel',cancel);};grip.addEventListener('pointermove',move);grip.addEventListener('pointerup',up);grip.addEventListener('pointercancel',cancel);});
+window.addEventListener('keydown',e=>{if(e.key==='Escape'){if(context){hideMenu();return;}if(document.querySelector('dialog[open]'))return;if(mode){mode='';render()}else setOpen(null,true)}});
+async function boot(){if(desktop){state=normalize(await invoke('drawer_state'));auto=await invoke('drawer_autostart',{enabled:null}).catch(()=>false);await listen('drawer-state-changed',({payload})=>{if(writing||payload.rev<=state.rev)return;state=normalize(payload);render()});await listen('drawer-open-settings',({payload})=>openSettings(typeof payload==='string'?payload:'drawers'));await getCurrentWebview().onDragDropEvent(({payload:p})=>{if(mode)return;let hit=null;if(p.position){const x=p.position.x/devicePixelRatio,y=p.position.y/devicePixelRatio;hit=[...ds.children].find(n=>insideDrawer(n,x,y));}for(const n of ds.children)n.classList.toggle('drop',n===hit&&p.type!=='drop'&&p.type!=='leave');if((p.type==='enter'||p.type==='over')&&hit){hold=Date.now()+1000;if(!openingPending&&opened!==hit.dataset.id)setOpen(hit.dataset.id)}if(p.type==='drop'&&hit)insert(hit.dataset.id,p.paths||[]);if(p.type==='leave')closeSoon()});}else {try{state=normalize(JSON.parse(localStorage.getItem('drawer-preview'))||state)}catch{}}render();}
+boot().catch(e=>{fail(e);render()});
