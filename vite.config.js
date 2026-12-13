@@ -23,6 +23,7 @@ export default defineConfig({
       input: {
         main: resolve(__dirname, "index.html"),
         drawer: resolve(__dirname, "drawer.html"),
+        files: resolve(__dirname, "file-cabinet.html"),
         pour: resolve(__dirname, "pour.html"),
         about: resolve(__dirname, "about.html"),
       },

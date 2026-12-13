@@ -1262,6 +1262,8 @@ fn open_drawer_settings(app:&tauri::AppHandle,tab:&str){
 }
 fn setup_tray(app:&tauri::App)->tauri::Result<()> {
  let show=MenuItem::with_id(app,"drawer-show","显示 Drawer Studio",true,None::<&str>)?;
+ let file_show=MenuItem::with_id(app,"files-show","显示左侧文件柜",true,None::<&str>)?;
+ let file_hide=MenuItem::with_id(app,"files-hide","隐藏文件柜",true,None::<&str>)?;
  let manage=MenuItem::with_id(app,"drawer-manage","管理抽屉 / 重命名",true,None::<&str>)?;
  let settings=MenuItem::with_id(app,"drawer-settings","设置中心",true,None::<&str>)?;
  let layout=MenuItem::with_id(app,"drawer-layout","位置、大小与字体",true,None::<&str>)?;
@@ -1275,9 +1277,10 @@ fn setup_tray(app:&tauri::App)->tauri::Result<()> {
  let about=MenuItem::with_id(app,"drawer-about","关于 Drawer Studio",true,None::<&str>)?;
  let quit=MenuItem::with_id(app,"quit","退出 Drawer Studio",true,None::<&str>)?;
  let sep1=PredefinedMenuItem::separator(app)?;let sep2=PredefinedMenuItem::separator(app)?;
- let menu=Menu::with_items(app,&[&show,&manage,&settings,&layout,&history,&sep1,&tool,&hide,&sep2,&autostart,&about,&quit])?;
+ let menu=Menu::with_items(app,&[&show,&file_show,&file_hide,&manage,&settings,&layout,&history,&sep1,&tool,&hide,&sep2,&autostart,&about,&quit])?;
  let mut tray=TrayIconBuilder::new().tooltip("Drawer Studio · 桌面抽屉").menu(&menu).on_menu_event(|app,event|match event.id.as_ref(){
  "drawer-show"=>{if let Some(w)=app.get_webview_window("drawer"){let _=w.unminimize();let _=w.show();let _=w.set_focus();}},
+ "files-show"=>{let _=drawer::file_cabinet_visibility(app.clone(),true,Some(true));},"files-hide"=>{let _=drawer::file_cabinet_visibility(app.clone(),false,None);},
  "drawer-manage"=>open_drawer_settings(app,"drawers"),"drawer-settings"=>open_drawer_settings(app,"appearance"),"drawer-layout"=>open_drawer_settings(app,"layout"),"drawer-history"=>open_drawer_settings(app,"history"),"drawer-about"=>open_drawer_settings(app,"about"),
  "shredder-show"=>{let _=drawer::drawer_show_shredder(app.clone());},"shredder-hide"=>{let _=drawer::drawer_hide_shredder(app.clone());},"autostart"=>toggle_autostart(app),"quit"=>app.exit(0),_=>{}
  });
@@ -1304,7 +1307,7 @@ pub fn run() {
         .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, None));
     updater::attach(builder)
         .invoke_handler(tauri::generate_handler![
-            drawer::drawer_backup, drawer::drawer_restore_anchor, drawer::drawer_space, drawer::drawer_exit_app, drawer::drawer_state, drawer::drawer_save, drawer::drawer_remove, drawer::drawer_restore,
+            drawer::file_cabinet_visibility, drawer::drawer_pick_files, drawer::drawer_reveal, drawer::drawer_backup, drawer::drawer_restore_anchor, drawer::drawer_space, drawer::drawer_exit_app, drawer::drawer_state, drawer::drawer_save, drawer::drawer_remove, drawer::drawer_restore,
             drawer::drawer_show_shredder, drawer::drawer_hide_shredder, drawer::drawer_layout, drawer::drawer_move, drawer::drawer_drag, drawer::drawer_pointer_state, drawer::drawer_autostart, drawer::drawer_launch, drawer::drawer_icon,
             updater::check_update,
             updater::install_update,
@@ -1364,6 +1367,7 @@ pub fn run() {
             if can_autostart() && autostart_enabled(app.handle()) { use tauri_plugin_autostart::ManagerExt; let _ = app.autolaunch().enable(); }
             setup_tray(app)?;
             if let Some(w)=app.get_webview_window("drawer"){ drawer::restore_position(&w); }
+            if let Some(w)=app.get_webview_window("file-cabinet"){ drawer::restore_position(&w); }
             if let Some(window) = app.get_webview_window("main") {
                 let _ = place(&window);
                 let _ = window.set_ignore_cursor_events(true);

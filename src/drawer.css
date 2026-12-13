@@ -144,3 +144,16 @@ body > .drag-bag.bag-flight .drag-bag-paper{animation:paper-exit342 .72s ease-ou
 @keyframes launch-mark343{0%{scale:.45;opacity:0}75%{scale:1.12;opacity:1}100%{scale:1;opacity:1}}
 @keyframes launch-error343{0%,100%{translate:0 0}30%{translate:-2px 0}65%{translate:2px 0}}
 @media(prefers-reduced-motion:reduce){.tile.launch-pending .launch-indicator,.tile.launch-success .launch-indicator,.tile.launch-success .launch-mark,.tile.launch-error .launch-mark,.tile.launch-pending > :is(img,.symbol),.tile.launch-success > :is(img,.symbol),.tile.launch-error > :is(img,.symbol){animation:none!important}}
+
+/* V3.5.0: sibling file cabinet shares the same skins, handles and effects. */
+#cabinet[data-kind=shortcuts]:is([data-edge=left],[data-edge=right]) nav{gap:2px}
+#cabinet[data-kind=shortcuts]:is([data-edge=left],[data-edge=right]) nav button{width:25px}
+#cabinet[data-kind=files]:is([data-edge=left],[data-edge=right]) .drawer{height:var(--side-row,90px);flex-basis:var(--side-row,90px)}
+#cabinet[data-kind=files]:is([data-edge=left],[data-edge=right]) .drawer .tray{height:var(--side-row,90px);width:var(--side-depth,310px)}
+#cabinet[data-kind=files]:is([data-edge=left],[data-edge=right]) .drawer .face,#cabinet[data-kind=files]:is([data-edge=left],[data-edge=right]) .drawer .well{height:var(--side-row,90px)}
+#cabinet[data-kind=files]:is([data-edge=left],[data-edge=right]) .drawer.open .open-name{height:var(--side-row,90px)}
+#cabinet[data-kind=files][data-edge=left] .drawer.open .face{transform:translateX(calc(148px + var(--side-depth,310px))) scaleX(.12)}
+#cabinet[data-kind=files][data-edge=right] .drawer.open .face{transform:translateX(calc(-148px - var(--side-depth,310px))) scaleX(.12)}
+#cabinet[data-kind=files]:is([data-edge=left],[data-edge=right]) .tiles{padding:5px 8px;gap:7px;align-items:center;overflow-x:auto;overflow-y:hidden;scrollbar-width:thin;}
+#cabinet[data-kind=files]:is([data-edge=left],[data-edge=right]) .tile{min-width:82px;width:82px}
+#cabinet[data-kind=files] .tile .caption{max-width:100%;}

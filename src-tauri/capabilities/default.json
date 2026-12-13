@@ -6,7 +6,8 @@
     "main",
     "pour",
     "about",
-    "drawer"
+    "drawer",
+    "file-cabinet"
   ],
   "permissions": [
     "core:default"

@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Drawer Studio",
-  "version": "3.4.3",
+  "version": "3.5.0",
   "identifier": "com.drawer.studio",
   "build": {
     "frontendDist": "../dist",
@@ -43,6 +43,21 @@
         "visible": true,
         "backgroundColor": "#00000000",
         "dragDropEnabled": true
+      },
+      {
+        "label": "file-cabinet",
+        "title": "Drawer Studio · 文件柜",
+        "url": "file-cabinet.html",
+        "width": 194,
+        "height": 442,
+        "transparent": true,
+        "decorations": false,
+        "shadow": false,
+        "resizable": false,
+        "visible": false,
+        "backgroundColor": "#00000000",
+        "dragDropEnabled": true,
+        "skipTaskbar": true
       }
     ],
     "security": {
