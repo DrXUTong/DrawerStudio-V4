@@ -879,7 +879,7 @@ fn take_autostart_notice() -> bool {
 
 /// 又打开了一次（双击了两次 / 开机启动后又手动开）：新的那个直接退出，这里把已有的机身滑出来
 fn on_second_instance(app: &tauri::AppHandle) {
-    if let Some(w)=app.get_webview_window("drawer") {let _=w.unminimize();let _=w.show();let _=w.set_focus();}
+    if let Some(w)=app.get_webview_window("drawer") {let _=w.unminimize();let _=w.show();let _=w.set_focus();let _=w.emit("drawer-cabinet-wake",());}
 }
 
 fn open_ax_settings() {
@@ -1279,7 +1279,7 @@ fn setup_tray(app:&tauri::App)->tauri::Result<()> {
  let sep1=PredefinedMenuItem::separator(app)?;let sep2=PredefinedMenuItem::separator(app)?;
  let menu=Menu::with_items(app,&[&show,&file_show,&file_hide,&manage,&settings,&layout,&history,&sep1,&tool,&hide,&sep2,&autostart,&about,&quit])?;
  let mut tray=TrayIconBuilder::new().tooltip("Drawer Studio · 桌面抽屉").menu(&menu).on_menu_event(|app,event|match event.id.as_ref(){
- "drawer-show"=>{if let Some(w)=app.get_webview_window("drawer"){let _=w.unminimize();let _=w.show();let _=w.set_focus();}},
+ "drawer-show"=>{if let Some(w)=app.get_webview_window("drawer"){let _=w.unminimize();let _=w.show();let _=w.set_focus();let _=w.emit("drawer-cabinet-wake",());}},
  "files-show"=>{let _=drawer::file_cabinet_visibility(app.clone(),true,Some(true));},"files-hide"=>{let _=drawer::file_cabinet_visibility(app.clone(),false,None);},
  "drawer-manage"=>open_drawer_settings(app,"drawers"),"drawer-settings"=>open_drawer_settings(app,"appearance"),"drawer-layout"=>open_drawer_settings(app,"layout"),"drawer-history"=>open_drawer_settings(app,"history"),"drawer-about"=>open_drawer_settings(app,"about"),
  "shredder-show"=>{let _=drawer::drawer_show_shredder(app.clone());},"shredder-hide"=>{let _=drawer::drawer_hide_shredder(app.clone());},"autostart"=>toggle_autostart(app),"quit"=>app.exit(0),_=>{}
@@ -1307,7 +1307,7 @@ pub fn run() {
         .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, None));
     updater::attach(builder)
         .invoke_handler(tauri::generate_handler![
-            drawer::file_cabinet_visibility, drawer::drawer_pick_files, drawer::drawer_reveal, drawer::drawer_backup, drawer::drawer_restore_anchor, drawer::drawer_space, drawer::drawer_exit_app, drawer::drawer_state, drawer::drawer_save, drawer::drawer_remove, drawer::drawer_restore,
+            drawer::drawer_dock_lane, drawer::file_cabinet_visibility, drawer::drawer_pick_files, drawer::drawer_reveal, drawer::drawer_backup, drawer::drawer_restore_anchor, drawer::drawer_space, drawer::drawer_exit_app, drawer::drawer_state, drawer::drawer_save, drawer::drawer_remove, drawer::drawer_restore,
             drawer::drawer_show_shredder, drawer::drawer_hide_shredder, drawer::drawer_layout, drawer::drawer_move, drawer::drawer_drag, drawer::drawer_pointer_state, drawer::drawer_autostart, drawer::drawer_launch, drawer::drawer_icon,
             updater::check_update,
             updater::install_update,

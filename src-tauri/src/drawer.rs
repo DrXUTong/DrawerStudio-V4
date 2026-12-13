@@ -4,7 +4,7 @@ use std::{path::PathBuf, sync::Mutex};
 use tauri::{Emitter, Manager, WebviewWindow, LogicalSize, PhysicalPosition};
 static LOCK: Mutex<()> = Mutex::new(());
 fn path(app: &tauri::AppHandle, files:bool) -> Result<PathBuf,String> { let d=app.path().app_data_dir().map_err(|e|e.to_string())?; std::fs::create_dir_all(&d).map_err(|e|e.to_string())?; Ok(d.join(if files {"file-cabinet-state.json"} else {"drawer-state.json"})) }
-fn initial()->Value { json!({"rev":0,"drawers":[{"id":"research","name":"科研软件","items":[]},{"id":"office","name":"办公软件","items":[]},{"id":"teaching","name":"教学资料","items":[]},{"id":"tools","name":"常用工具","items":[]}],"removed":[],"prefs":{"frame":"walnut","wood":"walnut","frameStyle":"classic","drawerStyle":"atelier","scale":100,"opacity":100,"hover":true,"openDelay":130,"closeDelay":320,"volume":25,"sound":true,"snap":true,"topmost":false}}) }
+fn initial()->Value { json!({"rev":0,"drawers":[{"id":"research","name":"科研软件","items":[]},{"id":"office","name":"办公软件","items":[]},{"id":"teaching","name":"教学资料","items":[]},{"id":"tools","name":"常用工具","items":[]}],"removed":[],"prefs":{"frame":"walnut","wood":"walnut","frameStyle":"classic","drawerStyle":"atelier","scale":100,"opacity":100,"hover":true,"openDelay":130,"closeDelay":320,"volume":25,"sound":true,"snap":true,"topmost":false,"edge":"top"}}) }
 fn is_cabinet(window:&WebviewWindow)->bool { matches!(window.label(), "drawer" | "file-cabinet") }
 fn is_files(window:&WebviewWindow)->bool { window.label()=="file-cabinet" }
 fn position_name(files:bool)->&'static str { if files {"file-cabinet-position.json"} else {"drawer-position.json"} }
@@ -14,7 +14,7 @@ fn read(app:&tauri::AppHandle, files:bool)->Result<Value,String>{let p=path(app,
  v["prefs"]["edge"]=json!("left");v["prefs"]["snap"]=json!(true);v["prefs"]["shredOnRemove"]=json!(false);
  v["drawers"]=json!([{"id":"files-inbox","name":"待整理","items":[]},{"id":"files-papers","name":"科研文献","items":[]},{"id":"files-teaching","name":"教学文档","items":[]},{"id":"files-projects","name":"项目资料","items":[]}]);v["cabinetKind"]=json!("files");return Ok(v)
  } let s=std::fs::read_to_string(p).map_err(|e|e.to_string())?; serde_json::from_str(&s).map_err(|e|e.to_string())}
-fn write(app:&tauri::AppHandle, mut v:Value, files:bool)->Result<Value,String>{let p=path(app,files)?;v["cabinetKind"]=json!(if files{"files"}else{"shortcuts"}); v["rev"]=json!(v["rev"].as_u64().unwrap_or(0)+1); let tmp=p.with_extension("tmp"); std::fs::write(&tmp,serde_json::to_vec_pretty(&v).map_err(|e|e.to_string())?).map_err(|e|e.to_string())?; std::fs::rename(&tmp,&p).map_err(|e|e.to_string())?; let _=app.emit_to(if files{"file-cabinet"}else{"drawer"},"drawer-state-changed",&v); if !files {let _=app.emit_to("main","drawer-shredder-prefs",&v["prefs"]);} Ok(v)}
+fn write(app:&tauri::AppHandle, mut v:Value, files:bool)->Result<Value,String>{let p=path(app,files)?;v["cabinetKind"]=json!(if files{"files"}else{"shortcuts"}); v["rev"]=json!(v["rev"].as_u64().unwrap_or(0)+1); let tmp=p.with_extension("tmp"); std::fs::write(&tmp,serde_json::to_vec_pretty(&v).map_err(|e|e.to_string())?).map_err(|e|e.to_string())?; std::fs::rename(&tmp,&p).map_err(|e|e.to_string())?; let _=app.emit_to(if files{"file-cabinet"}else{"drawer"},"drawer-state-changed",&v);let _=app.emit_to(if files{"drawer"}else{"file-cabinet"},"drawer-dock-changed",()); if !files {let _=app.emit_to("main","drawer-shredder-prefs",&v["prefs"]);} Ok(v)}
 #[tauri::command] pub fn drawer_state(app:tauri::AppHandle,window:WebviewWindow)->Result<Value,String>{let _g=LOCK.lock().map_err(|e|e.to_string())?;read(&app,is_files(&window))}
 #[tauri::command] pub fn drawer_save(app:tauri::AppHandle,window:WebviewWindow,state:Value)->Result<Value,String>{let _g=LOCK.lock().map_err(|e|e.to_string())?;if !is_cabinet(&window){return Err("invalid window".into())}let files=is_files(&window);let old=read(&app,files)?;if state["rev"]!=old["rev"]{return Err("配置已变化，请刷新后重试".into())} if !state["drawers"].is_array()||!state["removed"].is_array()||!state["prefs"].is_object(){return Err("无效配置".into())} write(&app,state,files)}
 #[tauri::command] pub fn drawer_remove(app:tauri::AppHandle,window:WebviewWindow,drawer_id:String,item_path:String,shred:bool)->Result<Value,String>{let _g=LOCK.lock().map_err(|e|e.to_string())?;if !is_cabinet(&window){return Err("invalid window".into())}let files=is_files(&window);let mut v=read(&app,files)?;let d=v["drawers"].as_array_mut().ok_or("抽屉配置错误")?.iter_mut().find(|d|d["id"].as_str()==Some(drawer_id.as_str())).ok_or("抽屉不存在")?;let name=d["name"].clone();let items=d["items"].as_array_mut().ok_or("收纳记录错误")?;let index=items.iter().position(|x|x.as_str()==Some(item_path.as_str())).ok_or("快捷方式不存在")?;items.remove(index);let id=format!("{}{}-{}",if files{"files-"}else{""},std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(|e|e.to_string())?.as_nanos(),v["rev"].as_u64().unwrap_or(0));let record=json!({"id":id,"drawerId":drawer_id,"drawerName":name,"path":item_path,"index":index});v["removed"].as_array_mut().ok_or("历史记录错误")?.push(record.clone());let saved=write(&app,v,files)?;if shred{if let Some(w)=app.get_webview_window("main"){let _=w.show();let _=w.emit("drawer-wake",());let _=w.emit("drawer-shred",record);}} Ok(saved)}
@@ -35,19 +35,49 @@ pub fn drawer_space(window:WebviewWindow,closed_height:f64)->Result<Value,String
  let y=p.y.saturating_add(free_offset(&window).load(Ordering::SeqCst)) as f64;
  Ok(json!({"above":((y-a.position.y as f64)/scale).max(0.0),"below":((a.position.y as f64+a.size.height as f64-y)/scale-closed_height).max(0.0),"width":a.size.width as f64/scale,"height":a.size.height as f64/scale}))
 }
+// Same monitor + same edge: deterministic non-overlapping slots, including hidden tabs.
+fn shared_dock(window:&WebviewWindow,edge:&str,mx:i32,my:i32)->bool{
+ if !matches!(edge,"left"|"right"|"top"|"bottom"){return false}
+ let files=is_files(window);let app=window.app_handle();
+ let peer=match app.get_webview_window(if files{"drawer"}else{"file-cabinet"}){Some(w)=>w,None=>return false};
+ let m=match peer.current_monitor(){Ok(Some(m))=>m,_=>return false};
+ if m.position().x!=mx||m.position().y!=my{return false}
+ let other=match read(app,!files){Ok(v)=>v,Err(_)=>return false};
+ let prefs=&other["prefs"];
+ prefs["snap"].as_bool().unwrap_or(true)&&prefs["edge"].as_str().unwrap_or(if files{"top"}else{"left"})==edge
+}
+fn lane_span(start:i32,end:i32,gap:i32,files:bool)->(i32,i32){
+ let middle=start+(end-start)/2;let gap=gap.max(0).min((end-start).max(0)/4);
+ if files{(middle+(gap+1)/2,end)}else{(start,middle-gap/2)}
+}
 #[tauri::command]
-pub fn drawer_layout(window:WebviewWindow,width:f64,height:f64,topmost:bool,edge:String,inset:f64,free_offset_y:f64,persist:Option<bool>)->Result<(),String>{
+pub fn drawer_dock_lane(window:WebviewWindow,edge:String)->Result<Value,String>{
  if !is_cabinet(&window){return Err("invalid window".into())}
- let mut w=width.clamp(100.0,4000.0);let mut h=height.clamp(60.0,4000.0);
+ let m=window.current_monitor().map_err(|e|e.to_string())?.ok_or("找不到当前显示器")?;
+ let a=m.work_area();let s=m.scale_factor();let shared=shared_dock(&window,&edge,m.position().x,m.position().y);
+ let vertical=matches!(edge.as_str(),"left"|"right");let length=(if vertical{a.size.height}else{a.size.width}) as i32;
+ let (start,end)=if shared{lane_span(0,length,(12.0*s).round() as i32,is_files(&window))}else{(0,length)};
+ Ok(json!({"shared":shared,"limit":(end-start) as f64/s}))
+}
+#[tauri::command]
+pub fn drawer_layout(window:WebviewWindow,width:f64,height:f64,topmost:bool,edge:String,inset:f64,free_offset_y:f64,persist:Option<bool>,compact:Option<bool>)->Result<(),String>{
+ if !is_cabinet(&window){return Err("invalid window".into())}
+ let compact=compact.unwrap_or(false);
+ let mut w=width.clamp(if compact{24.0}else{100.0},4000.0);let mut h=height.clamp(if compact{24.0}else{60.0},4000.0);
  let monitor=window.current_monitor().map_err(|e|e.to_string())?;
  let old=window.outer_position().map_err(|e|e.to_string())?;
  let anchor_y=old.y.saturating_add(free_offset(&window).load(Ordering::SeqCst));
  if let Some(ref m)=monitor{let a=m.work_area();let s=m.scale_factor();w=w.min(a.size.width as f64/s);h=h.min(a.size.height as f64/s);}
  if let Some(m)=monitor{let a=m.work_area();let s=m.scale_factor();let pad=(inset.clamp(0.0,30.0)*s).round() as i32;
- let ww=(w*s).round() as i32;let hh=(h*s).round() as i32;let l=a.position.x;let t=a.position.y;let r=l+a.size.width as i32;let b=t+a.size.height as i32;
+ let mut ww=(w*s).round() as i32;let mut hh=(h*s).round() as i32;let l=a.position.x;let t=a.position.y;let r=l+a.size.width as i32;let b=t+a.size.height as i32;
+ let vertical=matches!(edge.as_str(),"left"|"right");let shared=shared_dock(&window,&edge,m.position().x,m.position().y);
+ let lane=if shared{Some(if vertical{lane_span(t,b,(12.0*s).round() as i32,is_files(&window))}else{lane_span(l,r,(12.0*s).round() as i32,is_files(&window))})}else{None};
+ if let Some((lo,hi))=lane{if vertical{hh=hh.min((hi-lo).max(1));h=hh as f64/s;}else{ww=ww.min((hi-lo).max(1));w=ww as f64/s;}}
  let offset=if edge=="free"{(free_offset_y.clamp(0.0,h)*s).round() as i32}else{0};
  let mut x=old.x.clamp(l,(r-ww).max(l));let mut y=anchor_y.saturating_sub(offset).clamp(t,(b-hh).max(t));
  match edge.as_str(){"top"=>y=t-pad,"bottom"=>y=b-hh+pad,"left"=>x=l-pad,"right"=>x=r-ww+pad,_=>{}}
+ // Center both compact and expanded states within their reserved lane.
+ if let Some((lo,hi))=lane{if vertical{y=lo+((hi-lo-hh).max(0)/2);}else{x=lo+((hi-lo-ww).max(0)/2);}}
  #[cfg(windows)] {
  let hwnd=window.hwnd().map_err(|e|e.to_string())?.0 as isize;
  // One native geometry transaction; do not separately resize and reposition.
@@ -59,7 +89,7 @@ pub fn drawer_layout(window:WebviewWindow,width:f64,height:f64,topmost:bool,edge
  let saved_y=y+offset;
  if persist.unwrap_or(true){save_pos(&window,x,saved_y);}
  }else{window.set_size(LogicalSize::new(w,h)).map_err(|e|e.to_string())?;free_offset(&window).store(0,Ordering::SeqCst);}
- if persist.unwrap_or(true){window.set_always_on_top(topmost).map_err(|e|e.to_string())}else{Ok(())}
+ if compact||persist.unwrap_or(true){window.set_always_on_top(topmost).map_err(|e|e.to_string())}else{Ok(())}
 }
 fn save_pos(window:&WebviewWindow,x:i32,y:i32){if let Ok(p)=path(window.app_handle(),is_files(&window)){let _=std::fs::write(p.with_file_name(position_name(is_files(&window))),json!({"x":x,"y":y}).to_string());}}
 #[tauri::command] pub fn drawer_hide_shredder(app:tauri::AppHandle)->Result<(),String>{let w=app.get_webview_window("main").ok_or("碎纸机窗口不存在")?;super::set_edge_watch(false);w.hide().map_err(|e|e.to_string())}
@@ -186,7 +216,7 @@ pub fn drawer_restore_anchor(window:WebviewWindow,x:i32,y:i32)->Result<(),String
 #[tauri::command]
 pub fn file_cabinet_visibility(app:tauri::AppHandle, visible:bool,focus:Option<bool>)->Result<(),String>{
  let w=app.get_webview_window("file-cabinet").ok_or("文件柜窗口不存在")?;
- if visible {w.show().map_err(|e|e.to_string())?;if focus.unwrap_or(true){w.set_focus().map_err(|e|e.to_string())?;}}else{w.hide().map_err(|e|e.to_string())?;}
+ if visible {w.show().map_err(|e|e.to_string())?;if focus.unwrap_or(true){w.set_focus().map_err(|e|e.to_string())?;w.emit("file-cabinet-wake",()).map_err(|e|e.to_string())?;}}else{w.hide().map_err(|e|e.to_string())?;}
  Ok(())
 }
 #[tauri::command]
